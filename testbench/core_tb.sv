@@ -1,0 +1,204 @@
+//***********************************************************
+// ECE 3058 Architecture Concurrency and Energy in Computation
+//
+// RISCV Processor System Verilog Behavioral Model
+//
+// School of Electrical & Computer Engineering
+// Georgia Institute of Technology
+// Atlanta, GA 30332
+//
+//  Engineer:   Zou, Ivan
+//  Module:     core_tb
+//  Functionality:
+//      This is the testbed for the 5 Stage Pipeline RISCV processor
+//
+//      TEST: R-type ALU coverage (Tier 1 + Tier 2 extension)
+//            AND / OR / XOR / SLL / SRL / SRA / SLT / SLTU
+//
+//***********************************************************
+`timescale 1ns / 1ns
+
+module Core_tb;
+
+// Clock and Reset signals to simulate as input into core
+	logic clk = 1;
+	logic mem_enable;
+	logic reset;
+
+	// local variables to display for testbench
+	logic[6:0] cycle_count;
+
+	integer errors;
+
+	// Helper: check a register against an expected value
+	task check_reg(input [4:0] idx, input [31:0] actual, input [31:0] expected,
+	               input string name);
+		begin
+			if (actual === expected)
+				$display("  PASS  x%0d  %-5s = 0x%08h", idx, name, actual);
+			else begin
+				$display("  FAIL  x%0d  %-5s = 0x%08h  (expected 0x%08h)",
+				         idx, name, actual, expected);
+				errors = errors + 1;
+			end
+		end
+	endtask
+
+	integer i;
+	initial
+	begin
+		cycle_count = 0;
+		errors = 0;
+
+		// do the simulation
+		$dumpfile("Core_Simulation.vcd");
+
+		// dump all the signals into the vcd waveforem file
+		$dumpvars(0, Core_tb);
+
+		reset = 1'b1;
+		mem_enable = 1'b1;
+
+		// Set the Test instructions and preset MEM and Regfile here if desired
+
+		// Start Testbench Test Instructions. First instruction should always be a NOP
+		// Instruction words are stored big-endian: byte[n]=instr[31:24] ... byte[n+3]=instr[7:0]
+
+		#1
+
+		// NOP @0
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[0]  = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[1]  = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[2]  = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[3]  = 8'h00;
+
+		// ---- Build operand values with ADDI (already-working instruction) ----
+
+		// addi x1, x0, -16   @4   (0xFF000093)  -> x1 = 0xFFFFFFF0 (negative)
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[4]  = 8'hFF;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[5]  = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[6]  = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[7]  = 8'h93;
+
+		// addi x2, x0, 2     @8   (0x00200113)  -> x2 = 2 (shift amount)
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[8]  = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[9]  = 8'h20;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[10] = 8'h01;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[11] = 8'h13;
+
+		// addi x3, x0, 12    @12  (0x00C00193)  -> x3 = 0xC
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[12] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[13] = 8'hC0;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[14] = 8'h01;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[15] = 8'h93;
+
+		// addi x4, x0, 10    @16  (0x00A00213)  -> x4 = 0xA
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[16] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[17] = 8'hA0;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[18] = 8'h02;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[19] = 8'h13;
+
+		// ---- Tier 1: AND / OR / XOR / SLTU ----
+
+		// and  x5, x3, x4    @20  (0x0041F2B3)  -> 0xC & 0xA = 0x8
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[20] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[21] = 8'h41;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[22] = 8'hF2;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[23] = 8'hB3;
+
+		// or   x6, x3, x4    @24  (0x0041E333)  -> 0xC | 0xA = 0xE
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[24] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[25] = 8'h41;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[26] = 8'hE3;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[27] = 8'h33;
+
+		// xor  x7, x3, x4    @28  (0x0041C3B3)  -> 0xC ^ 0xA = 0x6
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[28] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[29] = 8'h41;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[30] = 8'hC3;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[31] = 8'hB3;
+
+		// ---- Tier 2: SLL / SRL / SRA ----
+
+		// sll  x8, x3, x2    @32  (0x00219433)  -> 0xC << 2 = 0x30
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[32] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[33] = 8'h21;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[34] = 8'h94;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[35] = 8'h33;
+
+		// srl  x9, x1, x2    @36  (0x0020D4B3)  -> 0xFFFFFFF0 >> 2 = 0x3FFFFFFC
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[36] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[37] = 8'h20;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[38] = 8'hD4;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[39] = 8'hB3;
+
+		// sra  x10, x1, x2   @40  (0x4020D533) -> 0xFFFFFFF0 >>> 2 = 0xFFFFFFFC
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[40] = 8'h40;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[41] = 8'h20;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[42] = 8'hD5;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[43] = 8'h33;
+
+		// ---- Signed vs unsigned compare ----
+
+		// slt  x11, x1, x3   @44  (0x0030A5B3) -> (-16 < 12) signed   = 1
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[44] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[45] = 8'h30;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[46] = 8'hA5;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[47] = 8'hB3;
+
+		// sltu x12, x1, x3   @48  (0x0030B633) -> (0xFFFFFFF0 < 0xC) unsigned = 0
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[48] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[49] = 8'h30;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[50] = 8'hB6;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[51] = 8'h33;
+
+		// ---- NOPs to drain the pipeline ----
+		for (i = 52; i < 80; i = i + 1)
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+
+		#6 reset = 1'b0;
+
+		#120;
+
+		// ------------------- RESULT CHECK -------------------
+		$display("");
+		$display("=========== R-TYPE ALU TEST RESULTS ===========");
+		check_reg( 1, core_proc.InstructionDecode_Module.register_file.RF[1].RF.data_op,  32'hFFFFFFF0, "setup");
+		check_reg( 2, core_proc.InstructionDecode_Module.register_file.RF[2].RF.data_op,  32'h00000002, "setup");
+		check_reg( 3, core_proc.InstructionDecode_Module.register_file.RF[3].RF.data_op,  32'h0000000C, "setup");
+		check_reg( 4, core_proc.InstructionDecode_Module.register_file.RF[4].RF.data_op,  32'h0000000A, "setup");
+		$display("  ---");
+		check_reg( 5, core_proc.InstructionDecode_Module.register_file.RF[5].RF.data_op,  32'h00000008, "AND");
+		check_reg( 6, core_proc.InstructionDecode_Module.register_file.RF[6].RF.data_op,  32'h0000000E, "OR");
+		check_reg( 7, core_proc.InstructionDecode_Module.register_file.RF[7].RF.data_op,  32'h00000006, "XOR");
+		check_reg( 8, core_proc.InstructionDecode_Module.register_file.RF[8].RF.data_op,  32'h00000030, "SLL");
+		check_reg( 9, core_proc.InstructionDecode_Module.register_file.RF[9].RF.data_op,  32'h3FFFFFFC, "SRL");
+		check_reg(10, core_proc.InstructionDecode_Module.register_file.RF[10].RF.data_op, 32'hFFFFFFFC, "SRA");
+		check_reg(11, core_proc.InstructionDecode_Module.register_file.RF[11].RF.data_op, 32'h00000001, "SLT");
+		check_reg(12, core_proc.InstructionDecode_Module.register_file.RF[12].RF.data_op, 32'h00000000, "SLTU");
+		$display("===============================================");
+		if (errors == 0)
+			$display("ALL TESTS PASSED");
+		else
+			$display("%0d TEST(S) FAILED", errors);
+		$display("");
+
+		$finish;
+	end
+
+	always
+		#1 clk <= clk + 1;
+
+	always @(posedge clk) begin
+		if (~reset)
+			cycle_count <= cycle_count + 1;
+	end
+
+	Core core_proc(
+		// Inputs
+		.clock(clk),
+		.reset(reset),
+		.mem_en(mem_enable)
+	);
+
+endmodule

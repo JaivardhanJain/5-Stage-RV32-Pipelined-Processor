@@ -1,0 +1,22 @@
+# ---- Simulation build artifacts ----
+core_tb
+core_tb.exe
+*.vcd
+*.wlf
+transcript
+
+# ---- ModelSim generated ----
+ModelSim/work/
+ModelSim/*.wlf
+ModelSim/*.vcd
+ModelSim/wlft*
+ModelSim/transcript
+
+# ---- Submission tarballs (course artifact, not source) ----
+*.tar.gz
+.timestamp
+
+# ---- Editor / OS noise ----
+*.bak
+.DS_Store
+Thumbs.db

@@ -1,0 +1,84 @@
+# Roadmap
+
+## Phase A — complete RV32I
+
+13 of ~37 base-integer instructions are done. The remaining 24 are grouped below by how much
+new machinery each requires. Tiers 1–2 are complete.
+
+| Tier | Difficulty | Instructions | What's new |
+|---|---|---|---|
+| ~~1~~ | ~~Trivial~~ | ~~`AND` `OR` `XOR` `SLTU`~~ | ✅ **done** — decoder + ALU case only |
+| ~~2~~ | ~~Easy~~ | ~~`SLL` `SRL` `SRA`~~ | ✅ **done** — 5-bit shift amount; `SRA` needs `$signed(…) >>>` |
+| **3** | Easy | `SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI` | I-type forms of ops that already exist. Reuses the `OPCODE_OPIMM` path. `SRLI`/`SRAI` collide on `funct3=101` and are separated by instruction bit 30. Shift amount is `imm[4:0]`. |
+| 4 | Easy–Med | `LUI` `AUIPC` | New U-type immediate. `AUIPC` needs PC routed as operand A (the `PC` value already exists in `operand_a_mux`). |
+| 5 | Medium | `LB` `LH` `LBU` `LHU` | Load sizing plus sign- vs zero-extension in `Mem_Stage`/`DRAM`. First one is the expensive one. |
+| 6 | Medium | `SB` `SH` `SW` | Store datapath, S-type immediate, and byte write-enables in `DRAM`. |
+| 7 | **Hard** | `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU` | Needs a comparator unit and a **generalized `Flush_Control`** — currently it only fires on `pc_mux == ALU_RESULT` for `JAL`. The first branch is the single hardest instruction in Phase A. |
+| 8 | Hard | `JALR` | Register-based target, flush, and `rd = PC+4`. |
+
+**Deliberately deferred:** `FENCE`, `ECALL`, `EBREAK` and the whole privileged
+architecture (CSRs, `mstatus`/`mtvec`/`mepc`/`mcause`, trap entry, `MRET`, precise
+exceptions). This is a large, all-or-nothing layer that yields nothing demonstrable until
+nearly complete. Revisit only after Phases B and C, and only if the goal becomes running
+real compiled C.
+
+### Rough effort estimate
+
+| Block | Estimate |
+|---|---|
+| Tier 3 | ~30 min |
+| Tier 4 | ~25 min |
+| Tiers 5–6 (memory) | ~2.5–3 h |
+| Tiers 7–8 (control flow) | ~3.5 h |
+| **Phase A remaining** | **~8 h focused; budget ~12 h** |
+
+Tier 7 is the cliff — the first branch changes shared infrastructure, so budget generously.
+
+---
+
+## Phase B — M extension
+
+`MUL` `MULH` `MULHSU` `MULHU` `DIV` `DIVU` `REM` `REMU`
+
+The multiplier is straightforward. The **divider is the real work**: it is multi-cycle, so
+it forces the same structural-hazard question that a slow memory would — either stall the
+whole pipeline around it, or build it as a properly handshaked multi-cycle unit. Estimated
+~17–27 h.
+
+---
+
+## Phase C — dynamic branch prediction
+
+Depends on Phase A Tier 7 (branches must exist first).
+
+1. **Bimodal (2-bit saturating counter) predictor + BTB.** The hard part is not the counter
+   table — it's the plumbing: predicting in IF, detecting misprediction in EX, and
+   recovering the PC and pipeline state on a wrong guess.
+2. **gshare** — add a global history register and XOR it into the index. Once step 1 exists
+   this is a small delta.
+3. **Instrument both** — count branches, mispredictions, and flush cycles; report accuracy
+   and CPI impact at end of simulation.
+
+Building both and reporting the measured delta is worth substantially more than
+implementing either one alone, because it demonstrates evaluation methodology rather than
+just a feature. Estimated ~17–25 h.
+
+**Caveat:** accuracy numbers measured on small synthetic test programs are not meaningful.
+Credible figures need real benchmark traces.
+
+---
+
+## Verification backlog
+
+Independent of instruction work, and arguably higher-value than any single feature:
+
+- [ ] Convert the saved forwarding/hazard test program into a **second self-checking
+      testbench** so hazard behaviour is covered by an automated regression, not just the
+      R-type ALU test.
+- [ ] Investigate running the official **`riscv-tests` / `riscv-arch-test`** compliance
+      suite. "Passes the official RV32I compliance suite" is a far stronger claim than
+      "passes my own tests."
+- [ ] Consider **differential testing** against a golden ISA simulator (Spike): run the same
+      program on both and compare architectural state instruction by instruction.
+- [ ] Add a proper **assembler step** — hand-encoding instruction bytes into `instr_RAM` is
+      slow and error-prone. Even a small Python assembler would pay for itself.
