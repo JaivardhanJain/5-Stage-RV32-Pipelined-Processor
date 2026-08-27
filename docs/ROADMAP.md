@@ -2,14 +2,15 @@
 
 ## Phase A — complete RV32I
 
-13 of ~37 base-integer instructions are done. The remaining 24 are grouped below by how much
-new machinery each requires. Tiers 1–2 are complete.
+21 of ~37 base-integer instructions are done — every ALU instruction in the base ISA. The
+remaining 16 are grouped below by how much new machinery each requires. Tiers 1–3 are
+complete; everything left is datapath work rather than decode.
 
 | Tier | Difficulty | Instructions | What's new |
 |---|---|---|---|
 | ~~1~~ | ~~Trivial~~ | ~~`AND` `OR` `XOR` `SLTU`~~ | ✅ **done** — decoder + ALU case only |
 | ~~2~~ | ~~Easy~~ | ~~`SLL` `SRL` `SRA`~~ | ✅ **done** — 5-bit shift amount; `SRA` needs `$signed(…) >>>` |
-| **3** | Easy | `SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI` | I-type forms of ops that already exist. Reuses the `OPCODE_OPIMM` path. `SRLI`/`SRAI` collide on `funct3=101` and are separated by instruction bit 30. Shift amount is `imm[4:0]`. |
+| ~~3~~ | ~~Easy~~ | ~~`SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI`~~ | ✅ **done** — decode only; `ALU.sv` and immediate generation both needed zero changes. `SRLI`/`SRAI` split on instruction bit 30 *inside* the `funct3=101` arm (widening the case key would break `ADDI`). |
 | 4 | Easy–Med | `LUI` `AUIPC` | New U-type immediate. `AUIPC` needs PC routed as operand A (the `PC` value already exists in `operand_a_mux`). |
 | 5 | Medium | `LB` `LH` `LBU` `LHU` | Load sizing plus sign- vs zero-extension in `Mem_Stage`/`DRAM`. First one is the expensive one. |
 | 6 | Medium | `SB` `SH` `SW` | Store datapath, S-type immediate, and byte write-enables in `DRAM`. |
@@ -26,7 +27,7 @@ real compiled C.
 
 | Block | Estimate |
 |---|---|
-| Tier 3 | ~30 min |
+| ~~Tier 3~~ | ✅ done |
 | Tier 4 | ~25 min |
 | Tiers 5–6 (memory) | ~2.5–3 h |
 | Tiers 7–8 (control flow) | ~3.5 h |

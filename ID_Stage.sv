@@ -183,6 +183,15 @@ module ID_Stage (
         writeback_mux = READ_ALU_RESULT;
         case(valid_instr_to_decode[14:12])
           3'b000: alu_operator = ALU_ADD; // ADDI
+          3'b001: alu_operator = ALU_SLL; //SLLI
+          3'b010: alu_operator = ALU_SLTS; // SLTI
+          3'b011: alu_operator = ALU_SLTU; //SLTIU
+          3'b100: alu_operator = ALU_XOR; //XORI
+          3'b101: if (valid_instr_to_decode[30]) alu_operator = ALU_SRA; // SRAI
+                  else                          alu_operator = ALU_SRL; // SRLI
+          3'b110: alu_operator = ALU_OR; //ORI
+          3'b111: alu_operator = ALU_AND; //ANDI
+
         endcase
       end
 

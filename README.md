@@ -12,13 +12,14 @@ dynamic branch prediction.
 
 ## Current status
 
-**13 of ~37 RV32I instructions implemented.** The entire R-type integer family is complete
-and verified in simulation.
+**21 of ~37 RV32I instructions implemented.** **Every ALU instruction in the base ISA is
+complete** — both register-register and register-immediate forms — and verified in
+simulation by a 21-check self-checking testbench.
 
 | Group | Instructions | Status |
 |---|---|---|
 | R-type (register–register) | `ADD` `SUB` `SLT` `SLTU` `AND` `OR` `XOR` `SLL` `SRL` `SRA` | ✅ complete, verified |
-| I-type ALU | `ADDI` | 🟡 1 of 9 |
+| I-type ALU | `ADDI` `SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI` | ✅ complete, verified |
 | Loads | `LW` | 🟡 1 of 5 |
 | Stores | — | ⬜ not started |
 | Branches | — | ⬜ not started |

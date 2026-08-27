@@ -7,6 +7,59 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-08-19 — Tier 3: I-type ALU instructions (RV32I ALU set complete)
+
+**Added** 8 instructions, one file touched (`ID_Stage.sv`): `SLTI` `SLTIU` `XORI` `ORI`
+`ANDI` `SLLI` `SRLI` `SRAI`.
+
+`ALU.sv` needed **zero** changes — every operation already existed from Tiers 1–2. The
+immediate forms compute the same functions as their register-register twins, and each shares
+its twin's `funct3`, so the work was purely decode.
+
+**Immediate generation also needed zero changes.** The I-type immediate is built as
+`$signed(instr[31:20])`, and the ALU shift cases already mask to `[4:0]` — which selects
+exactly `instr[24:20]`, the `shamt` field. This holds for `SRAI` too, where
+`instr[31:25] = 0100000` sets a bit high in the immediate field without disturbing the low
+five. Verified by reasoning first, then confirmed in simulation.
+
+**The bit-30 split.** `SRLI` and `SRAI` share `funct3 = 101` and are distinguished by
+instruction bit 30 — the same "alternate operation" flag that separates `ADD`/`SUB` and
+`SRL`/`SRA`.
+
+The trap: in R-type it is safe to widen the case key to `{funct7, funct3}`, but **in I-type
+bit 30 is an ordinary immediate bit** for every non-shift instruction. Widening the OPIMM
+case key would break `ADDI` with any immediate that happens to set bit 30 — including
+`addi x1, x0, -16` (`0xFF000093`), which the existing test already relied on. The
+disambiguation therefore lives *inside* the `3'b101` arm, not in the case key.
+
+A regression guard for exactly this (`addi x21, x0, -16`, bit 30 set) is now in the
+testbench.
+
+**Bugs hit, in order:**
+
+1. `ALU_SLT` — no such enum value; it is `ALU_SLTS`. Caught at compile.
+2. `cond ? x = A ; x = B` — `?:` is an *expression* operator, not a statement selector, and
+   the branch separator is `:` not `;`. A case arm also takes a single statement.
+3. After fixing the syntax: *"This assignment requires an explicit cast."* A ternary between
+   two enum values evaluates at the enum's **base type** (`logic [6:0]`), and SystemVerilog
+   forbids implicitly assigning an integral expression into an enum-typed variable. Resolved
+   by switching to an `if`/`else`, where each branch assigns a bare enum literal and no
+   conversion occurs. (`alu_opcode_e'(…)` would also work but buys nothing.)
+
+**Verification:** extended the self-checking testbench from 12 to 21 checks. All pass.
+Discriminating cases: `SRLI` vs `SRAI` on a negative value must disagree (`0x3FFFFFFC` vs
+`0xFFFFFFFC`) — this is what proves the bit-30 split; `SLTI` vs `SLTIU` must disagree on the
+same operands; and the `ADDI` bit-30 regression guard must still return `0xFFFFFFF0`.
+
+**Milestone: every ALU instruction in RV32I is now implemented** — both register-register
+and register-immediate forms. 21 of ~37 base-integer instructions total. Remaining work is
+all datapath rather than decode: `LUI`/`AUIPC`, loads, stores, branches, `JALR`.
+
+**Note on process:** the `if`/`else` conversion on line 190 was made by Claude at my request
+rather than by me — the only design-file edit not written by hand so far.
+
+---
+
 ## 2026-08-19 — Repository and documentation setup
 
 **Goal:** the project had grown past what could be held in working memory. Set it up as a
