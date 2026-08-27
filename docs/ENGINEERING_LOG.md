@@ -7,6 +7,72 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-08-27 — Tier 4: U-type instructions (LUI, AUIPC)
+
+**Added** `AUIPC` and `LUI`. Touched `ID_Stage.sv` and one enum in `core_pkg.sv`.
+
+Both compute `operand_a + (imm << 12)` through the ALU and write back the ALU result. They
+differ only in operand A: `AUIPC` uses the PC, `LUI` uses zero. Structurally they are the
+same instruction.
+
+**The U-type immediate is the only RISC-V immediate whose bits do not move.** The field is
+literally named `imm[31:12]` in the spec: instruction bits `[31:12]` become result bits
+`[31:12]`, low 12 zeroed. No reordering (unlike J), no sign extension (unlike I) — the sign
+bit is already at bit 31. So `U_IMM` is a plain concatenation, far simpler than the `J_IMM`
+line it sits beside.
+
+**The LUI design decision.** The scaffold provides a `READ_REGFILE` writeback path fed by an
+`id_uimmd_pt` → `ex_uimmd_pt` → `lsu_uimmd_pt` chain running through all four pipeline
+buffers — clearly the original author's intent for `LUI`. Rejected it for two reasons:
+
+1. The chain is dead. `id_uimmd_pt_op` is declared as a port and cleared on bubble, but is
+   never assigned a value in the buffer's `else` branch.
+2. **It breaks forwarding.** `FWD_Control` decides a producer writes a register purely by
+   `wb_mux != NO_WRITEBACK`, then forwards `alu_result_op`. `READ_REGFILE` is not
+   `NO_WRITEBACK`, so forwarding would enable — but `LUI` never entered the ALU, so
+   `alu_operator` stays `ALU_NOP`, `alu_en` is 0, and the forwarded value is 0.
+   `lui x5, 0x1` followed by `add x6, x5, x0` would silently yield 0.
+
+Instead added a `ZERO` member to `operand_a_mux` plus one mux arm, and routed `LUI` through
+the ALU like everything else. One enum value bought correct forwarding for free.
+
+Deliberately did *not* reuse `OPA_NOP` (which drives `32'bz`) as the zero source: it is the
+default for every unmatched instruction, so redefining it would change behaviour project-wide.
+
+**The other trap: `pc_mux_inter`.** `AUIPC` was written using the `OPCODE_JAL` block as a
+template, and that block sets `pc_mux_inter = ALU_RESULT`. Copying that line would have made
+every `AUIPC` **jump to the address it computed and flush two instructions**, since
+`Flush_Control` keys off exactly that signal. `AUIPC` writes an address to a register;
+control flow continues normally. Left at the `NEXTPC` default.
+
+**Bugs hit:**
+
+1. `U_IMM = instr[31:12]` — a 20-bit value assigned to a 32-bit signal **zero-pads on the
+   left**, landing the bits at `[19:0]`. Verilog does not shift a narrow value into position.
+   Needed an explicit concatenation with 12 trailing zeros.
+2. Forgot the `U_IMMD` arm in the operand-B mux. This **still compiles** — an incomplete
+   `case` in a combinational block is legal and infers a latch — so `AUIPC` would have
+   silently computed `PC + whatever operand B held last`.
+3. `{instr[31:12], 12{1'b0}}` — the replication operator's braces are part of the operator,
+   so it must be `{12{1'b0}}` nested inside the concatenation. (`12'b0` avoids the nesting.)
+4. Enum declared `ZRO` in the package but referenced as `ZERO` in both use sites, plus
+   `alu_operand_ex` for `alu_operand_a_ex`.
+
+**Verification:** testbench extended from 21 to 28 checks. Discriminators:
+
+- **Two `AUIPC`s with the same immediate at different PCs** (`0x58` and `0x5C`) must produce
+  different results. This is the check that proves the PC is actually being added — an
+  `AUIPC` that ignores the PC passes any test written at PC 0.
+- `AUIPC`/`LUI` with the top immediate bit set, confirming placement at `[31:12]` and zeroed
+  low bits.
+- **`lui x27, 0x1` immediately followed by `add x28, x27, x0`.** The consumer is in the very
+  next cycle, so the value can only arrive by EX/MEM bypass. This is precisely the case that
+  fails under the rejected Path A, and it now documents the requirement.
+
+23 of 37 instructions. Tiers 1–4 complete; everything remaining is datapath work.
+
+---
+
 ## 2026-08-19 — Tier 3: I-type ALU instructions (RV32I ALU set complete)
 
 **Added** 8 instructions, one file touched (`ID_Stage.sv`): `SLTI` `SLTIU` `XORI` `ORI`

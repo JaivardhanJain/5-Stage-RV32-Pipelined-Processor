@@ -212,8 +212,61 @@ module Core_tb;
 		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[86] = 8'h0A;
 		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[87] = 8'h93;
 
+		// ================= U-TYPE (Tier 4) =================
+		// AUIPC computes rd = PC + (imm << 12), using the PC of the AUIPC itself.
+
+		// auipc x22, 0x2      @88  (0x00002B17) -> 0x58 + 0x2000 = 0x2058
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[88] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[89] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[90] = 8'h2B;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[91] = 8'h17;
+
+		// auipc x23, 0x2      @92  (0x00002B97) -> 0x5C + 0x2000 = 0x205C
+		//   SAME immediate as above at a DIFFERENT PC. If the results are equal,
+		//   the PC is being ignored and AUIPC is behaving like LUI.
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[92] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[93] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[94] = 8'h2B;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[95] = 8'h97;
+
+		// auipc x24, 0xFFFFF  @96  (0xFFFFFC17) -> 0x60 + 0xFFFFF000 = 0xFFFFF060
+		//   Top immediate bit set: checks placement at [31:12] and that the low
+		//   12 bits are genuinely zeroed (no stray sign-extension).
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[96] = 8'hFF;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[97] = 8'hFF;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[98] = 8'hFC;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[99] = 8'h17;
+
+		// lui  x25, 0xABCDE  @100 (0xABCDECB7) -> 0xABCDE000
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[100] = 8'hAB;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[101] = 8'hCD;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[102] = 8'hEC;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[103] = 8'hB7;
+
+		// lui  x26, 0xFFFFF  @104 (0xFFFFFD37) -> 0xFFFFF000
+		//   Top immediate bit set: no sign-extension weirdness, low 12 bits zeroed.
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[104] = 8'hFF;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[105] = 8'hFF;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[106] = 8'hFD;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[107] = 8'h37;
+
+		// lui  x27, 0x1      @108 (0x00001DB7) -> 0x00001000
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[108] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[109] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[110] = 8'h1D;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[111] = 8'hB7;
+
+		// add  x28, x27, x0  @112 (0x000D8E33) -> 0x00001000
+		//   FORWARDING TEST: consumes x27 in the very next instruction, so the
+		//   value must arrive by EX/MEM bypass rather than from the register file.
+		//   This is the case that fails if LUI's result never enters the ALU path.
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[112] = 8'h00;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[113] = 8'h0D;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[114] = 8'h8E;
+		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[115] = 8'h33;
+
 		// ---- NOPs to drain the pipeline ----
-		for (i = 88; i < 120; i = i + 1)
+		for (i = 116; i < 160; i = i + 1)
 			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
 
 		#6 reset = 1'b0;
@@ -246,6 +299,15 @@ module Core_tb;
 		check_reg(19, core_proc.InstructionDecode_Module.register_file.RF[19].RF.data_op, 32'h3FFFFFFC, "SRLI");
 		check_reg(20, core_proc.InstructionDecode_Module.register_file.RF[20].RF.data_op, 32'hFFFFFFFC, "SRAI");
 		check_reg(21, core_proc.InstructionDecode_Module.register_file.RF[21].RF.data_op, 32'hFFFFFFF0, "ADDI-");
+		$display("  --- U-type ---");
+		check_reg(22, core_proc.InstructionDecode_Module.register_file.RF[22].RF.data_op, 32'h00002058, "AUIPC");
+		check_reg(23, core_proc.InstructionDecode_Module.register_file.RF[23].RF.data_op, 32'h0000205C, "AUIPC");
+		check_reg(24, core_proc.InstructionDecode_Module.register_file.RF[24].RF.data_op, 32'hFFFFF060, "AUIPC");
+		$display("  --- LUI ---");
+		check_reg(25, core_proc.InstructionDecode_Module.register_file.RF[25].RF.data_op, 32'hABCDE000, "LUI");
+		check_reg(26, core_proc.InstructionDecode_Module.register_file.RF[26].RF.data_op, 32'hFFFFF000, "LUI");
+		check_reg(27, core_proc.InstructionDecode_Module.register_file.RF[27].RF.data_op, 32'h00001000, "LUI");
+		check_reg(28, core_proc.InstructionDecode_Module.register_file.RF[28].RF.data_op, 32'h00001000, "LUIfw");
 		$display("===============================================");
 		if (errors == 0)
 			$display("ALL TESTS PASSED");

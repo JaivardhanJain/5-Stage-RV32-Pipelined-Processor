@@ -101,6 +101,9 @@ module ID_Stage (
   // J-Type Immediate for JAL Instr.
   logic [31:0] J_IMM;
 
+  // U-Type Immediate
+  logic [31:0] U_IMM;
+
   // Mux to select values for operand 2 or source reg 1. 
   operand_a_mux operand_a_select;
 
@@ -219,6 +222,24 @@ module ID_Stage (
         operand_b_select = J_IMMD;
       end
 
+      OPCODE_AUIPC: begin
+        U_IMM = {valid_instr_to_decode[31:12], {12{1'b0}}};
+        writeback_mux = READ_ALU_RESULT;
+
+        alu_operator = ALU_ADD;
+        operand_a_select =  PC;
+        operand_b_select = U_IMMD;
+      end
+
+      OPCODE_LUI: begin
+        U_IMM = {valid_instr_to_decode[31:12], {12{1'b0}}};
+        writeback_mux = READ_ALU_RESULT;
+
+        alu_operator = ALU_ADD;
+        operand_a_select =  ZERO;
+        operand_b_select = U_IMMD;
+      end
+
     endcase
   end
 
@@ -237,6 +258,7 @@ module ID_Stage (
       REG_A: alu_operand_a_ex = regfile_a_out;
       PC: alu_operand_a_ex = pc;
       PC4: alu_operand_a_ex = pc + 4;
+      ZERO: alu_operand_a_ex = 32'b0;
     endcase
   end
 
@@ -247,6 +269,7 @@ module ID_Stage (
       REG: alu_operand_b_ex = regfile_b_out;
       I_IMMD: alu_operand_b_ex = $signed(valid_instr_to_decode[I_IMM_MSB:I_IMM_LSB]);
       J_IMMD: alu_operand_b_ex = J_IMM;
+      U_IMMD: alu_operand_b_ex = U_IMM;
       OPB_NOP: alu_operand_b_ex = 32'bz;
     endcase
   end

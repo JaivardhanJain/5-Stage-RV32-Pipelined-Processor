@@ -12,9 +12,9 @@ dynamic branch prediction.
 
 ## Current status
 
-**21 of ~37 RV32I instructions implemented.** **Every ALU instruction in the base ISA is
+**23 of ~37 RV32I instructions implemented.** **Every ALU instruction in the base ISA is
 complete** — both register-register and register-immediate forms — and verified in
-simulation by a 21-check self-checking testbench.
+simulation by a 28-check self-checking testbench.
 
 | Group | Instructions | Status |
 |---|---|---|
@@ -24,7 +24,7 @@ simulation by a 21-check self-checking testbench.
 | Stores | — | ⬜ not started |
 | Branches | — | ⬜ not started |
 | Jumps | `JAL` | 🟡 1 of 2 |
-| Upper-immediate | — | ⬜ not started |
+| Upper-immediate | `LUI` `AUIPC` | ✅ complete, verified |
 
 Hazard handling is complete and verified for the implemented subset:
 

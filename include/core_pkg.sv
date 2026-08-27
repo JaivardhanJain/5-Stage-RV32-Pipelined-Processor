@@ -125,7 +125,7 @@ package CORE_PKG;
   } alu_opcode_e;
 
   typedef enum {
-    REG_A, PC, OPA_NOP, PC4
+    REG_A, PC, OPA_NOP, PC4, ZERO
   } operand_a_mux;
 
   typedef enum logic [2:0] {
