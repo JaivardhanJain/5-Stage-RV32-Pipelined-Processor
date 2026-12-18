@@ -207,6 +207,12 @@ module ID_Stage (
         alu_operator = ALU_ADD;
         case(valid_instr_to_decode[14:12]) 
           3'b000: lsu_operator = LB; // Load Byte
+          3'b001: lsu_operator = LH; // Load Halfword
+          3'b010: lsu_operator = LW; // Load Word
+          //3'b011: lsu_operator = LD; // Load Double Word (only in RV64)
+          3'b100: lsu_operator = LBU; // Load Byte Unsigned
+          3'b101: lsu_operator = LHU; //Load Halfword Unsigned
+          //3'b110: lsu_operator = LWU; //Load Word Unsigned (only in RV64)
         endcase
       end
 

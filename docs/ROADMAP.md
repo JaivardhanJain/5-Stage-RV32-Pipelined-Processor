@@ -2,9 +2,10 @@
 
 ## Phase A — complete RV32I
 
-23 of ~37 base-integer instructions are done — every ALU instruction in the base ISA plus
-both U-type. The remaining 14 are grouped below by how much new machinery each requires.
-Tiers 1–4 are complete; everything left is datapath work rather than decode.
+27 of ~37 base-integer instructions are done — every ALU instruction in the base ISA, both
+U-type, and the full load family. The remaining 10 are grouped below by how much new
+machinery each requires. Tiers 1–5 are complete; what is left is the store path, control
+flow, and the comparator that does not yet exist.
 
 | Tier | Difficulty | Instructions | What's new |
 |---|---|---|---|
@@ -12,7 +13,7 @@ Tiers 1–4 are complete; everything left is datapath work rather than decode.
 | ~~2~~ | ~~Easy~~ | ~~`SLL` `SRL` `SRA`~~ | ✅ **done** — 5-bit shift amount; `SRA` needs `$signed(…) >>>` |
 | ~~3~~ | ~~Easy~~ | ~~`SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI`~~ | ✅ **done** — decode only; `ALU.sv` and immediate generation both needed zero changes. `SRLI`/`SRAI` split on instruction bit 30 *inside* the `funct3=101` arm (widening the case key would break `ADDI`). |
 | ~~4~~ | ~~Easy–Med~~ | ~~`LUI` `AUIPC`~~ | ✅ **done** — both route through the ALU as `operand_a + (imm<<12)`, differing only in operand A (PC vs a new `ZERO` mux source). Routing `LUI` through the ALU rather than the `uimmd` passthrough is what makes forwarding work. |
-| 5 | Medium | `LB` `LH` `LBU` `LHU` | Load sizing plus sign- vs zero-extension in `Mem_Stage`/`DRAM`. First one is the expensive one. |
+| ~~5~~ | ~~Medium~~ | ~~`LB` `LH` `LBU` `LHU`~~ | ✅ **done** — `DRAM` returns the sub-word right-aligned with zeros above, `Mem_Stage` is the only place signedness is decided. Memory was flipped to **little-endian** first, since byte selection depends on it. |
 | 6 | Medium | `SB` `SH` `SW` | Store datapath, S-type immediate, and byte write-enables in `DRAM`. |
 | 7 | **Hard** | `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU` | Needs a comparator unit and a **generalized `Flush_Control`** — currently it only fires on `pc_mux == ALU_RESULT` for `JAL`. The first branch is the single hardest instruction in Phase A. |
 | 8 | Hard | `JALR` | Register-based target, flush, and `rd = PC+4`. |
@@ -29,9 +30,10 @@ real compiled C.
 |---|---|
 | ~~Tier 3~~ | ✅ done |
 | ~~Tier 4~~ | ✅ done |
-| Tiers 5–6 (memory) | ~2.5–3 h |
+| ~~Tier 5~~ | ✅ done |
+| Tier 6 (stores) | ~1.5 h |
 | Tiers 7–8 (control flow) | ~3.5 h |
-| **Phase A remaining** | **~8 h focused; budget ~12 h** |
+| **Phase A remaining** | **~5 h focused; budget ~8 h** |
 
 Tier 7 is the cliff — the first branch changes shared infrastructure, so budget generously.
 

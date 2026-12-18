@@ -7,6 +7,122 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-18 — Tier 5: sub-word loads (LB, LH, LBU, LHU)
+
+**Added** the four remaining loads. Touched `ID_Stage.sv`, `DRAM.sv`, `Mem_Stage.sv`.
+27 of ~37 RV32I done. 38 self-checking assertions, all passing.
+
+**A latent bug found before writing anything.** The scaffold's load decode had exactly one
+arm, `3'b000: lsu_operator = LB`. Per the spec that mapping is *correct* — but `LW` is
+`funct3 = 010`, which matched nothing, fell through the case, and kept the default
+`lsu_operator = LW` from the initialization block. So **the one load that worked did so by
+accident, and the one explicitly decoded was broken**, because neither `DRAM` nor
+`Mem_Stage` had an `LB` arm. Worth remembering as a pattern: a `case` whose default happens
+to be a legal value will mask a missing arm indefinitely.
+
+**The load `funct3` encoding is systematic** — low two bits are the width, the top bit is the
+unsigned flag. `011` (`LD`) and `110` (`LWU`) are RV64-only and are left unmatched with a
+comment saying why. `LD` can't exist in RV32 because a doubleword doesn't fit in a register;
+`LWU` can't because a word *is* the full register width, so there is nothing above it to
+extend. Unsigned variants only exist for widths narrower than XLEN.
+
+**Division of labour between `DRAM` and `Mem_Stage`.** Picked one rule and held to it:
+`DRAM` returns the sub-word **right-aligned with zeros above**, making no claim about
+signedness; `Mem_Stage` is the only place extension is decided. Consequences:
+
+- `LB`/`LBU` share one `DRAM` arm, `LH`/`LHU` share another — same address, same bytes.
+  Five instructions collapse to three arms.
+- `LBU`/`LHU` need no work at all in `Mem_Stage` — `DRAM` already zeroed the top.
+
+The first attempt mixed strategies (`LB`/`LH` zero-filled in `DRAM`, `LBU`/`LHU` tried to
+extend there), which is how the signedness ended up inverted — see bug 2.
+
+### Bugs, in order
+
+1. **Stray `end`** closing the `LH` arm in `DRAM.sv`. Compile error.
+
+2. **`LBU`/`LHU` sign-extended instead of zero-extending.** `$signed(data_RAM[x])` on a
+   `logic [7:0]` reinterprets it as signed, so assigning to 32 bits *sign*-extends: a byte of
+   `0x80` became `0xFFFFFF80`. Exactly backwards for the `U` forms. `LHU` additionally
+   re-read byte `A` instead of `A+1` and dumped it across `[31:8]`, conflating "the upper
+   byte of the halfword" with "the fill above the halfword."
+
+3. **`$signed()` as a no-op — the important one.** `Mem_Stage` had
+   `load_mem_data_op = $signed(mem_data_ip)` for `LB`. Both sides are 32 bits, so there is
+   **no width change and therefore no extension**; and `DRAM` had already zeroed bit 31, so
+   the cast changed nothing. `LB` was byte-for-byte identical to `LBU`. Fix: narrow the
+   right-hand side — `$signed(mem_data_ip[7:0])`, `$signed(mem_data_ip[15:0])` — so the
+   assignment genuinely widens.
+
+   **This is the third appearance of one rule:** signedness only has an effect at the moment
+   a value changes width or feeds a signedness-aware operator. `SRA` failed because the
+   *operand* wasn't signed (`>>>` on unsigned bits is a logical shift). `SLTU` worked because
+   bare `<` on unsigned operands is already an unsigned compare. `LB` failed because there
+   was no *width* to extend into. Once the bits sit in a 32-bit container with zeros on top,
+   the information about where the original byte ended is gone, and no cast recovers it.
+
+**Alignment.** `LW` keeps the existing `addr[1:0] == 00` check; `LH`/`LHU` check `addr[0]`
+only; `LB`/`LBU` need no check. The rule is that an N-byte access must start at a multiple
+of N, i.e. its low `log2(N)` bits must be zero — the same `log2(width)` relationship as the
+5-bit shift amount. `addr[1]` is irrelevant for a halfword because either half of a word is
+entirely inside one word. Misalignment drives `32'hz`, standing in for the load-address-
+misaligned trap until exceptions exist.
+
+**Testbench: two-phase checking.** Phase 1 (28 ALU/U-type results) is checked at t=101;
+the load program then runs from PC 300 and **reuses x5–x14**. This was forced — 28 registers
+were already spoken for and only three were free. Tiers 6 and 7 will need the same approach.
+All load addressing is `x0`-relative (`lw x5, 0x40(x0)`), so no base register is consumed and
+the test doesn't depend on an `addi` having worked first.
+
+**Discriminators that make the test meaningful.** Memory holds `0x807F3412` at `0x40`, so:
+`LB`@3 = `0xFFFFFF80` vs `LBU`@3 = `0x00000080`; `LH`@2 = `0xFFFF807F` vs `LHU`@2 =
+`0x0000807F`; `LB`@1 = `0x00000034` to catch a wrong byte select. Bug 3 passed every other
+row — only the two "must disagree" pairs exposed it.
+
+**Known defects left alone** (synthesis cleanup, not Tier 5): the `DRAM` `default` arm
+assigns a 32-bit literal to a 24-bit target and never assigns `[7:0]`; `load_data_op` is
+unassigned when `data_req_ip` is low; `Mem_Stage`'s outer `case` still has no `default`, so
+an unmatched operator holds the previous load's value; and that block uses blocking
+assignments inside a clocked process.
+
+---
+
+## 2026-12-18 — Memory flipped to little-endian
+
+**Changed** both memories from big-endian to little-endian, the RISC-V default. Done
+deliberately *before* Tier 5, because sub-word load byte-selection depends on byte order —
+flipping afterward would have meant rewriting the code about to be written.
+
+**Scope was smaller than expected: two RTL sites.** `Instr_Mem.sv` (the fetch concatenation)
+and `DRAM.sv` (the `LW` arm). Nothing in the pipeline proper is affected — the core only ever
+handles assembled 32-bit words, so `ID_Stage`, `EX_Stage`, `ALU`, the buffers and all hazard
+logic were untouched.
+
+**The testbench was the real work.** 117 hand-written byte assignments, four per instruction.
+Rather than reversing them by hand — 117 chances to introduce a typo nobody would find —
+added a `write_instr(addr, word)` task and converted the program to 29 one-line calls, plus a
+matching `write_data(addr, word)` for data memory. The file went from 336 to ~216 lines.
+
+Two benefits beyond the flip itself:
+
+1. **Byte order now lives in exactly three places** — the two memories and those tasks. A
+   future change is a one-task edit.
+2. **It removes a bug class.** Previously a mis-ordered byte in the test program looked like
+   an RTL bug. Now the word written is the word a disassembler prints.
+
+**The refactor verified itself.** Flipping endianness changes no program semantics — only the
+byte layout in the array — so all 29 existing checks had to keep passing, and did. A failure
+would have meant the flip was incomplete at one of the two RTL sites or in the task.
+
+**Why bother.** `riscv-tests` and Spike both assume little-endian, so this is a hard
+prerequisite for the planned differential testing, not a preference. It also removes an
+asterisk from every "RV32I" claim.
+
+Gotcha for later: the DRAM instance in `Core.sv` is named `MainMemory`, not `DataMemory` —
+`write_data`'s hierarchical path depends on it.
+
+---
+
 ## 2026-08-27 — Tier 4: U-type instructions (LUI, AUIPC)
 
 **Added** `AUIPC` and `LUI`. Touched `ID_Stage.sv` and one enum in `core_pkg.sv`.

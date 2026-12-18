@@ -44,7 +44,8 @@ module DRAM (
   logic [7:0] data_RAM [0:PARAM_MEM_length-1];
   logic data_req;
 
-  // Big Endian variation since the MSB bit (bits 31) is stored at the lowest address
+  // Little Endian (matches the RISC-V default): the LSB byte (bits 7:0) is stored at the
+  // lowest address, so data_RAM[n] holds bits [7:0] and data_RAM[n+3] holds bits [31:24].
   // Not Synthesizable but for simulation, create a RAM memory system for access and writes
   initial begin
     for (int i = 0; i < PARAM_MEM_length; i++) 
@@ -60,14 +61,32 @@ module DRAM (
     if (data_req_ip == 1'b1) begin
       // address is aligned so can just read directly by adding
       case (lsu_operator)
+        LB: begin
+          load_data_op[7:0]  = data_RAM[data_addr + data_addr_ip];
+          load_data_op[31:8] = 24'b0;
+        end
+        LH: begin
+          load_data_op[7:0]   = data_RAM[data_addr + data_addr_ip];
+          load_data_op[15:8]  = data_RAM[data_addr + data_addr_ip + 1];
+          load_data_op[31:16] = 16'b0;
+        end
         LW: begin
-          load_data_op[31:24] = data_RAM[data_addr + data_addr_ip];
-          load_data_op[23:16] = data_RAM[data_addr + data_addr_ip + 1];
-          load_data_op[15:8] = data_RAM[data_addr + data_addr_ip + 2];
-          load_data_op[7:0] = data_RAM[data_addr + data_addr_ip + 3];
+          load_data_op[7:0]   = data_RAM[data_addr + data_addr_ip];
+          load_data_op[15:8]  = data_RAM[data_addr + data_addr_ip + 1];
+          load_data_op[23:16] = data_RAM[data_addr + data_addr_ip + 2];
+          load_data_op[31:24] = data_RAM[data_addr + data_addr_ip + 3];
+        end
+        LBU: begin
+          load_data_op[7:0]  = data_RAM[data_addr + data_addr_ip];
+          load_data_op[31:8] = 24'b0;
+        end
+        LHU: begin
+          load_data_op[7:0]   = data_RAM[data_addr + data_addr_ip];
+          load_data_op[15:8]  = data_RAM[data_addr + data_addr_ip + 1];
+          load_data_op[31:16] = 16'b0;
         end
         default: 
-          load_data_op[31:8] = 32'bz;
+          load_data_op = 32'bz;
       endcase
     end
   end

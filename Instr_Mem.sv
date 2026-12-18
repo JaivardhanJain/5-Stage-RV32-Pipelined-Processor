@@ -35,7 +35,8 @@ module Instr_Mem (
   // Declare Byte Addressed DRAM
   logic [7:0] instr_RAM [0:PARAM_MEM_length-1];
 
-  // Big Endian variation since the MSB bit (bits 31) is stored at the lowest address
+  // Little Endian (matches the RISC-V default): the LSB byte (bits 7:0) is stored at the
+  // lowest address, so instr_RAM[n] holds bits [7:0] and instr_RAM[n+3] holds bits [31:24].
   // Not Synthesizable but for simulation, create a RAM memory system for access and writes
   initial begin
     for (int i = 0; i < PARAM_MEM_length; i++) 
@@ -47,10 +48,10 @@ module Instr_Mem (
       2'b11: begin
               instr_valid_op <= 1'b1;
               instr_data_op <= {
-                instr_RAM[instr_addr_ip],
-                instr_RAM[instr_addr_ip+1],
+                instr_RAM[instr_addr_ip+3],
                 instr_RAM[instr_addr_ip+2],
-                instr_RAM[instr_addr_ip+3]
+                instr_RAM[instr_addr_ip+1],
+                instr_RAM[instr_addr_ip]
               };
             end
       default: begin

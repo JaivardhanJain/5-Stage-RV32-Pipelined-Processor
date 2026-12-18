@@ -73,12 +73,31 @@ module Mem_Stage (
     if (valid_mem_operation == 1'b1) begin
       data_req_op = 1'b1;
       case (lsu_operator_ip)
+        LB: begin
+          load_mem_data_op = $signed(mem_data_ip[7:0]);
+        end
+        LH: begin
+          case (mem_addr_ip[0])
+            1'b0: load_mem_data_op = $signed(mem_data_ip[15:0]);
+            default load_mem_data_op = 32'hz;
+          endcase
+        end
         LW: begin
           case (mem_addr_ip[1:0])
             2'b00: load_mem_data_op = mem_data_ip;
             default load_mem_data_op = 32'hz;
           endcase
         end
+        LBU: begin
+          load_mem_data_op = mem_data_ip;
+        end
+        LHU: begin
+          case(mem_addr_ip[0])
+            1'b0: load_mem_data_op = mem_data_ip;
+            default load_mem_data_op = 32'hz;
+          endcase
+        end
+        default load_mem_data_op = 32'hx;
       endcase
     end
   end

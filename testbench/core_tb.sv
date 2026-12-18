@@ -44,6 +44,28 @@ module Core_tb;
 		end
 	endtask
 
+	// Helper: place one 32-bit instruction word at a byte address.
+	// LITTLE-ENDIAN (RISC-V default): byte[n] = word[7:0] ... byte[n+3] = word[31:24].
+	// Endianness lives here and in Instr_Mem.sv / DRAM.sv -- nowhere else in the test.
+	task write_instr(input int unsigned addr, input logic [31:0] word);
+		begin
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+0] = word[7:0];
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+1] = word[15:8];
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+2] = word[23:16];
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+3] = word[31:24];
+		end
+	endtask
+
+	// Helper: place one 32-bit data word in data memory, same byte order.
+	task write_data(input int unsigned addr, input logic [31:0] word);
+		begin
+			core_proc.MainMemory.data_RAM[addr+0] = word[7:0];
+			core_proc.MainMemory.data_RAM[addr+1] = word[15:8];
+			core_proc.MainMemory.data_RAM[addr+2] = word[23:16];
+			core_proc.MainMemory.data_RAM[addr+3] = word[31:24];
+		end
+	endtask
+
 	integer i;
 	initial
 	begin
@@ -62,216 +84,104 @@ module Core_tb;
 		// Set the Test instructions and preset MEM and Regfile here if desired
 
 		// Start Testbench Test Instructions. First instruction should always be a NOP
-		// Instruction words are stored big-endian: byte[n]=instr[31:24] ... byte[n+3]=instr[7:0]
+		// Instruction words are written LITTLE-ENDIAN by write_instr (see task above).
 
 		#1
 
-		// NOP @0
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[0]  = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[1]  = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[2]  = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[3]  = 8'h00;
+		// ---- Data memory preload (Tier 5) ----
+		// One word at 0x40. Byte 3 is 0x80 and byte 2 is 0x7F, so the signed and
+		// unsigned forms of the same load MUST disagree -- that is the discriminator.
+		//   data_RAM[0x40]=0x12  [0x41]=0x34  [0x42]=0x7F  [0x43]=0x80  (little-endian)
+		write_data(32'h40, 32'h807F3412);
+
+		write_instr(  0, 32'h00000000); // nop
 
 		// ---- Build operand values with ADDI (already-working instruction) ----
-
-		// addi x1, x0, -16   @4   (0xFF000093)  -> x1 = 0xFFFFFFF0 (negative)
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[4]  = 8'hFF;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[5]  = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[6]  = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[7]  = 8'h93;
-
-		// addi x2, x0, 2     @8   (0x00200113)  -> x2 = 2 (shift amount)
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[8]  = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[9]  = 8'h20;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[10] = 8'h01;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[11] = 8'h13;
-
-		// addi x3, x0, 12    @12  (0x00C00193)  -> x3 = 0xC
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[12] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[13] = 8'hC0;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[14] = 8'h01;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[15] = 8'h93;
-
-		// addi x4, x0, 10    @16  (0x00A00213)  -> x4 = 0xA
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[16] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[17] = 8'hA0;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[18] = 8'h02;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[19] = 8'h13;
+		write_instr(  4, 32'hFF000093); // addi  x1, x0, -16   -> 0xFFFFFFF0 (negative)
+		write_instr(  8, 32'h00200113); // addi  x2, x0, 2     -> shift amount
+		write_instr( 12, 32'h00C00193); // addi  x3, x0, 12    -> 0xC
+		write_instr( 16, 32'h00A00213); // addi  x4, x0, 10    -> 0xA
 
 		// ---- Tier 1: AND / OR / XOR / SLTU ----
-
-		// and  x5, x3, x4    @20  (0x0041F2B3)  -> 0xC & 0xA = 0x8
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[20] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[21] = 8'h41;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[22] = 8'hF2;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[23] = 8'hB3;
-
-		// or   x6, x3, x4    @24  (0x0041E333)  -> 0xC | 0xA = 0xE
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[24] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[25] = 8'h41;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[26] = 8'hE3;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[27] = 8'h33;
-
-		// xor  x7, x3, x4    @28  (0x0041C3B3)  -> 0xC ^ 0xA = 0x6
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[28] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[29] = 8'h41;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[30] = 8'hC3;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[31] = 8'hB3;
+		write_instr( 20, 32'h0041F2B3); // and   x5, x3, x4    -> 0xC & 0xA = 0x8
+		write_instr( 24, 32'h0041E333); // or    x6, x3, x4    -> 0xC | 0xA = 0xE
+		write_instr( 28, 32'h0041C3B3); // xor   x7, x3, x4    -> 0xC ^ 0xA = 0x6
 
 		// ---- Tier 2: SLL / SRL / SRA ----
-
-		// sll  x8, x3, x2    @32  (0x00219433)  -> 0xC << 2 = 0x30
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[32] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[33] = 8'h21;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[34] = 8'h94;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[35] = 8'h33;
-
-		// srl  x9, x1, x2    @36  (0x0020D4B3)  -> 0xFFFFFFF0 >> 2 = 0x3FFFFFFC
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[36] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[37] = 8'h20;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[38] = 8'hD4;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[39] = 8'hB3;
-
-		// sra  x10, x1, x2   @40  (0x4020D533) -> 0xFFFFFFF0 >>> 2 = 0xFFFFFFFC
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[40] = 8'h40;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[41] = 8'h20;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[42] = 8'hD5;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[43] = 8'h33;
+		write_instr( 32, 32'h00219433); // sll   x8, x3, x2    -> 0xC << 2 = 0x30
+		write_instr( 36, 32'h0020D4B3); // srl   x9, x1, x2    -> zero-filled  0x3FFFFFFC
+		write_instr( 40, 32'h4020D533); // sra   x10, x1, x2   -> sign-filled  0xFFFFFFFC
 
 		// ---- Signed vs unsigned compare ----
-
-		// slt  x11, x1, x3   @44  (0x0030A5B3) -> (-16 < 12) signed   = 1
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[44] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[45] = 8'h30;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[46] = 8'hA5;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[47] = 8'hB3;
-
-		// sltu x12, x1, x3   @48  (0x0030B633) -> (0xFFFFFFF0 < 0xC) unsigned = 0
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[48] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[49] = 8'h30;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[50] = 8'hB6;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[51] = 8'h33;
+		write_instr( 44, 32'h0030A5B3); // slt   x11, x1, x3   -> (-16 < 12) signed   = 1
+		write_instr( 48, 32'h0030B633); // sltu  x12, x1, x3   -> unsigned            = 0
 
 		// ================= I-TYPE ALU (Tier 3) =================
 		// Reuses x1 = 0xFFFFFFF0 (-16) and x3 = 0xC set up above.
+		write_instr( 52, 32'h00C0A693); // slti  x13, x1, 12   -> signed    = 1
+		write_instr( 56, 32'h00C0B713); // sltiu x14, x1, 12   -> unsigned  = 0
+		write_instr( 60, 32'h00A1C793); // xori  x15, x3, 10   -> 0x6
+		write_instr( 64, 32'h00A1E813); // ori   x16, x3, 10   -> 0xE
+		write_instr( 68, 32'h00A1F893); // andi  x17, x3, 10   -> 0x8
+		write_instr( 72, 32'h00219913); // slli  x18, x3, 2    -> 0x30
+		write_instr( 76, 32'h0020D993); // srli  x19, x1, 2    -> 0x3FFFFFFC
+		write_instr( 80, 32'h4020DA13); // srai  x20, x1, 2    -> 0xFFFFFFFC
+		//   srai differs from srli ONLY in instruction bit 30.
 
-		// slti  x13, x1, 12   @52  (0x00C0A693) -> (-16 < 12) signed = 1
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[52] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[53] = 8'hC0;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[54] = 8'hA6;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[55] = 8'h93;
-
-		// sltiu x14, x1, 12   @56  (0x00C0B713) -> (0xFFFFFFF0 < 0xC) unsigned = 0
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[56] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[57] = 8'hC0;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[58] = 8'hB7;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[59] = 8'h13;
-
-		// xori  x15, x3, 10   @60  (0x00A1C793) -> 0xC ^ 0xA = 0x6
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[60] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[61] = 8'hA1;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[62] = 8'hC7;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[63] = 8'h93;
-
-		// ori   x16, x3, 10   @64  (0x00A1E813) -> 0xC | 0xA = 0xE
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[64] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[65] = 8'hA1;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[66] = 8'hE8;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[67] = 8'h13;
-
-		// andi  x17, x3, 10   @68  (0x00A1F893) -> 0xC & 0xA = 0x8
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[68] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[69] = 8'hA1;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[70] = 8'hF8;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[71] = 8'h93;
-
-		// slli  x18, x3, 2    @72  (0x00219913) -> 0xC << 2 = 0x30
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[72] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[73] = 8'h21;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[74] = 8'h99;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[75] = 8'h13;
-
-		// srli  x19, x1, 2    @76  (0x0020D993) -> 0xFFFFFFF0 >> 2  = 0x3FFFFFFC
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[76] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[77] = 8'h20;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[78] = 8'hD9;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[79] = 8'h93;
-
-		// srai  x20, x1, 2    @80  (0x4020DA13) -> 0xFFFFFFF0 >>> 2 = 0xFFFFFFFC
-		//   differs from srli ONLY in instruction bit 30
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[80] = 8'h40;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[81] = 8'h20;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[82] = 8'hDA;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[83] = 8'h13;
-
-		// addi  x21, x0, -16  @84  (0xFF000A93) -> 0xFFFFFFF0
-		//   REGRESSION GUARD: this immediate has bit 30 SET. If the OPIMM case key
-		//   were widened to include bit 30, this would decode to ALU_NOP and fail.
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[84] = 8'hFF;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[85] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[86] = 8'h0A;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[87] = 8'h93;
+		// REGRESSION GUARD: this immediate has bit 30 SET. If the OPIMM case key
+		// were widened to include bit 30, this would decode to ALU_NOP and fail.
+		write_instr( 84, 32'hFF000A93); // addi  x21, x0, -16  -> 0xFFFFFFF0
 
 		// ================= U-TYPE (Tier 4) =================
 		// AUIPC computes rd = PC + (imm << 12), using the PC of the AUIPC itself.
+		write_instr( 88, 32'h00002B17); // auipc x22, 0x2      -> 0x58 + 0x2000 = 0x2058
+		// SAME immediate at a DIFFERENT PC. If the two results are equal, the PC is
+		// being ignored and AUIPC is behaving like LUI.
+		write_instr( 92, 32'h00002B97); // auipc x23, 0x2      -> 0x5C + 0x2000 = 0x205C
+		// Top immediate bit set: checks placement at [31:12] and that the low 12 bits
+		// are genuinely zeroed (no stray sign-extension).
+		write_instr( 96, 32'hFFFFFC17); // auipc x24, 0xFFFFF  -> 0x60 + 0xFFFFF000
 
-		// auipc x22, 0x2      @88  (0x00002B17) -> 0x58 + 0x2000 = 0x2058
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[88] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[89] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[90] = 8'h2B;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[91] = 8'h17;
+		write_instr(100, 32'hABCDECB7); // lui   x25, 0xABCDE  -> 0xABCDE000
+		write_instr(104, 32'hFFFFFD37); // lui   x26, 0xFFFFF  -> 0xFFFFF000
+		write_instr(108, 32'h00001DB7); // lui   x27, 0x1      -> 0x00001000
 
-		// auipc x23, 0x2      @92  (0x00002B97) -> 0x5C + 0x2000 = 0x205C
-		//   SAME immediate as above at a DIFFERENT PC. If the results are equal,
-		//   the PC is being ignored and AUIPC is behaving like LUI.
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[92] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[93] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[94] = 8'h2B;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[95] = 8'h97;
-
-		// auipc x24, 0xFFFFF  @96  (0xFFFFFC17) -> 0x60 + 0xFFFFF000 = 0xFFFFF060
-		//   Top immediate bit set: checks placement at [31:12] and that the low
-		//   12 bits are genuinely zeroed (no stray sign-extension).
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[96] = 8'hFF;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[97] = 8'hFF;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[98] = 8'hFC;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[99] = 8'h17;
-
-		// lui  x25, 0xABCDE  @100 (0xABCDECB7) -> 0xABCDE000
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[100] = 8'hAB;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[101] = 8'hCD;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[102] = 8'hEC;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[103] = 8'hB7;
-
-		// lui  x26, 0xFFFFF  @104 (0xFFFFFD37) -> 0xFFFFF000
-		//   Top immediate bit set: no sign-extension weirdness, low 12 bits zeroed.
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[104] = 8'hFF;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[105] = 8'hFF;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[106] = 8'hFD;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[107] = 8'h37;
-
-		// lui  x27, 0x1      @108 (0x00001DB7) -> 0x00001000
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[108] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[109] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[110] = 8'h1D;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[111] = 8'hB7;
-
-		// add  x28, x27, x0  @112 (0x000D8E33) -> 0x00001000
-		//   FORWARDING TEST: consumes x27 in the very next instruction, so the
-		//   value must arrive by EX/MEM bypass rather than from the register file.
-		//   This is the case that fails if LUI's result never enters the ALU path.
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[112] = 8'h00;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[113] = 8'h0D;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[114] = 8'h8E;
-		core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[115] = 8'h33;
+		// FORWARDING TEST: consumes x27 in the very next instruction, so the value
+		// must arrive by EX/MEM bypass rather than from the register file. This is
+		// the case that fails if LUI's result never enters the ALU path.
+		write_instr(112, 32'h000D8E33); // add   x28, x27, x0  -> 0x00001000
 
 		// ---- NOPs to drain the pipeline ----
-		for (i = 116; i < 160; i = i + 1)
+		for (i = 116; i < 300; i = i + 1)
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+
+		// ================= LOADS (Tier 5) =================
+		// Runs AFTER the phase-1 results are checked, so it may reuse x5..x14.
+		// All addressing is x0-relative: the 12-bit signed offset reaches 0x40 directly,
+		// so no base register is consumed.
+		write_instr(300, 32'h04002283); // lw   x5,  0x40(x0)  -> 0x807F3412 (word assembly)
+		write_instr(304, 32'h04000303); // lb   x6,  0x40(x0)  -> 0x00000012 (byte 0)
+		write_instr(308, 32'h04300383); // lb   x7,  0x43(x0)  -> 0xFFFFFF80 (SIGN-extend 0x80)
+		write_instr(312, 32'h04304403); // lbu  x8,  0x43(x0)  -> 0x00000080 (ZERO-extend 0x80)
+		//   x7 vs x8: same byte, same address. If these are EQUAL, extension is broken.
+		write_instr(316, 32'h04001483); // lh   x9,  0x40(x0)  -> 0x00003412 (halfword assembly)
+		write_instr(320, 32'h04201503); // lh   x10, 0x42(x0)  -> 0xFFFF807F (SIGN-extend bit 15)
+		write_instr(324, 32'h04205583); // lhu  x11, 0x42(x0)  -> 0x0000807F (ZERO-extend)
+		//   x10 vs x11: same halfword. If these are EQUAL, extension is broken.
+		write_instr(328, 32'h04100603); // lb   x12, 0x41(x0)  -> 0x00000034 (byte SELECT)
+		//   A wrong byte offset shows up here as 0x12 / 0x7F / 0x80 instead of 0x34.
+
+		// LOAD-USE HAZARD: the addi consumes x13 in the very next instruction, so the
+		// 1-cycle stall must fire for the new LSU operators too.
+		write_instr(332, 32'h04002683); // lw   x13, 0x40(x0)
+		write_instr(336, 32'h00068713); // addi x14, x13, 0    -> 0x807F3412
+
+		for (i = 340; i < 420; i = i + 1)
 			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
 
 		#6 reset = 1'b0;
 
-		#120;
+		#94;
 
 		// ------------------- RESULT CHECK -------------------
 		$display("");
@@ -309,6 +219,26 @@ module Core_tb;
 		check_reg(27, core_proc.InstructionDecode_Module.register_file.RF[27].RF.data_op, 32'h00001000, "LUI");
 		check_reg(28, core_proc.InstructionDecode_Module.register_file.RF[28].RF.data_op, 32'h00001000, "LUIfw");
 		$display("===============================================");
+
+		// ---- phase 2: loads (x5..x14 are reused here) ----
+		#160;
+		$display("");
+		$display("=============== LOAD TEST RESULTS =============");
+		$display("  mem[0x40..0x43] = 12 34 7F 80  (word 0x807F3412)");
+		check_reg( 5, core_proc.InstructionDecode_Module.register_file.RF[5].RF.data_op,  32'h807F3412, "LW");
+		check_reg( 6, core_proc.InstructionDecode_Module.register_file.RF[6].RF.data_op,  32'h00000012, "LB");
+		$display("  --- sign vs zero extension (byte 0x80) ---");
+		check_reg( 7, core_proc.InstructionDecode_Module.register_file.RF[7].RF.data_op,  32'hFFFFFF80, "LB");
+		check_reg( 8, core_proc.InstructionDecode_Module.register_file.RF[8].RF.data_op,  32'h00000080, "LBU");
+		$display("  --- halfword ---");
+		check_reg( 9, core_proc.InstructionDecode_Module.register_file.RF[9].RF.data_op,  32'h00003412, "LH");
+		check_reg(10, core_proc.InstructionDecode_Module.register_file.RF[10].RF.data_op, 32'hFFFF807F, "LH");
+		check_reg(11, core_proc.InstructionDecode_Module.register_file.RF[11].RF.data_op, 32'h0000807F, "LHU");
+		$display("  --- byte select / load-use ---");
+		check_reg(12, core_proc.InstructionDecode_Module.register_file.RF[12].RF.data_op, 32'h00000034, "LB");
+		check_reg(14, core_proc.InstructionDecode_Module.register_file.RF[14].RF.data_op, 32'h807F3412, "LUse");
+		$display("===============================================");
+
 		if (errors == 0)
 			$display("ALL TESTS PASSED");
 		else

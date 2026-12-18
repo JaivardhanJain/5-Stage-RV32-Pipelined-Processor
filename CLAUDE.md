@@ -53,8 +53,10 @@ and `Case unique/unique0 qualities are ignored`).
   in.** `id_write_addr_reg_op` is the ID/EX buffer output — the destination register of the
   instruction now in **EX**. Full table in `ARCHITECTURE.md §3`.
 - Suffixes: `_ip` = input port, `_op` = output port, `_pt` = pass-through.
-- Instruction and data memories are **byte-addressed, big-endian**: `RAM[n]` holds bits
-  `[31:24]`, `RAM[n+3]` holds bits `[7:0]`. The testbench loads programs one byte at a time.
+- Instruction and data memories are **byte-addressed, little-endian** (the RISC-V default):
+  `RAM[n]` holds bits `[7:0]`, `RAM[n+3]` holds bits `[31:24]`. The testbench loads programs
+  with the `write_instr(addr, word)` task — pass the 32-bit word, never individual bytes.
+  Byte order appears in exactly three places: `Instr_Mem.sv`, `DRAM.sv`, and those tasks.
 - `===` / `!==` are used deliberately, because decode signals can be high-Z. (These are
   simulation-only operators and will need replacing before synthesis.)
 - `$signed()` is required wherever an operation is signed — the operands are declared
