@@ -7,10 +7,168 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-19 — Tier 6 part 1: the store datapath (SB, SH, SW)
+
+**Added** store decode, the S-type immediate, and a write port on `DRAM`. Touched
+`ID_Stage.sv`, `DRAM.sv`, `testbench/core_tb.sv`. 30 of ~37 RV32I done, 43 assertions
+passing. **The hazard half of Tier 6 is deliberately not done yet** — see "what is still
+missing" below.
+
+### A store is the only instruction where a register operand skips the ALU
+
+That single fact drives the whole design. A store needs *two* values delivered to MEM:
+
+| Value | Source | Path |
+|---|---|---|
+| address = `rs1 + imm` | ALU | `alu_result` → `mem_addr_ip`, same as a load |
+| data = `RF[rs2]` | register file, directly | a dedicated 32-bit channel, `mem_wdata` |
+
+The ALU produces one output and it is busy computing the address, so the store data cannot
+pass through it. Hence the separate channel, which the scaffold had already plumbed end to
+end (`ID_Stage.mem_wdata` → `DRAM_wdata` → EX/MEM `_pt` buffer → `ex_DRAM_wdata` →
+`DRAM.wdata_ip`) but never driven: it sat at its `32'bz` default.
+
+Because operand B takes the S-type immediate, `regfile_b_out` is read every cycle and
+otherwise unused for a store — so `mem_wdata = regfile_b_out` costs nothing. **The reason
+the operand-B mux is free for the offset is exactly that `rs2` bypasses the ALU.**
+
+### Stores narrow; loads widen
+
+There is no sign/zero decision anywhere in the store path. `SB` takes `wdata_ip[7:0]` and
+discards the rest, whatever it is. That is why there are three stores and five loads in
+RV32, and why `funct3[2]` — the unsigned flag — is absent from the store encoding.
+
+The inverse also holds and is the subtler half: a load must *fill* all 32 bits of its
+destination, so something has to go in the upper bits. A store must *not* touch anything
+beyond its width. On a byte array that makes byte write-enables free — you write the bytes
+you want and simply never mention the others.
+
+### Where the alignment check goes, and why it differs from loads
+
+A check must sit **no later than the commit point**, and the commit point differs:
+
+- **Load** — commit is the register write in WB. `DRAM` reading a wrong address changes no
+  state, and `Mem_Stage` sits between the read and the commit, so it can substitute `32'hz`.
+  The check lives there, next to the sign-extension logic it shares a `case` with.
+- **Store** — commit is the array write in `DRAM` itself. Nothing downstream can undo it,
+  so the check has to be at or before the write.
+
+Put in `DRAM` for isolation: a RAM that refuses misaligned writes cannot be corrupted by a
+bug elsewhere in the pipeline. The alternative — gating `Mem_Stage.data_addr_valid_op` —
+is closer to a real LSU and is where this must move when exceptions arrive, since only the
+pipeline can raise a precise trap. Both are defensible; this was the smaller change while
+the load path was already working and tested.
+
+### Bugs
+
+1. **`$signed()` as a no-op, fourth appearance.** `logic [31:0] S_IMM` assigned a 12-bit
+   concatenation zero-pads *at the assignment*, so `$signed(S_IMM)` later had nothing left
+   to extend and `sw x5, -4(x1)` would have stored at `rs1 + 4092`. Fixed by narrowing the
+   declaration to `logic [11:0]`, which makes the mux arm's `$signed()` a genuine 12→32
+   widening. **The declared width is the bug's hiding place** — a `logic [31:0]` holding 12
+   meaningful bits is exactly the ambiguity that let `SRA`, `LB`/`LH` and this one all
+   survive review. Prior appearances: 2026-12-16 (`SRA`), 2026-12-18 (`LB`/`LH`).
+2. **A `default` arm that wrote on every load.** The first `DRAM` write block had
+   `default: data_RAM[...] <= 32'bz`. Loads are not among the three store arms, so every
+   load fell into `default` and wrote high-Z at the address it had just read — the entire
+   data region would have turned to `x`. This is the one place where omitting `default` is
+   correct: a non-store must match nothing and do nothing.
+3. **High-Z as a misalignment signal, in storage.** The misaligned arms initially assigned
+   `8'hz`. High-Z is a *bus* concept meaning "not driving"; memory is storage, so assigning
+   `z` **stores** it, permanently poisoning bytes the program never asked to touch. The
+   store equivalent of "produce no value" is **perform no write** — no assignment executes
+   at all. `Mem_Stage` returning `32'hz` for a misaligned load is fine by contrast, because
+   that is a combinational output which is gone the next cycle.
+4. **Zeroing the neighbouring bytes.** `SB` first wrote its byte and then cleared the other
+   three, which defeats the entire point — a store to one variable would wipe its
+   neighbours. Nothing needs writing to "clear" the rest.
+5. **Array slicing.** `data_RAM[A+3 : A] <= wdata_ip` is not legal Verilog. `data_RAM` is an
+   unpacked array of 8-bit vectors; you can part-select a *vector* but not a range of array
+   *elements*. One statement per byte.
+6. **`mem_addr_ip` in `DRAM`.** That is `Mem_Stage`'s port name; here it is `data_addr_ip`.
+
+### Why the write must be clocked and the read need not
+
+Combinational blocks have no notion of *when* — `always @(*)` re-executes on every input
+change, including mid-cycle while the address settles. For a read each intermediate address
+momentarily puts a wrong byte on a wire, which is harmless because the consumer latches at
+the edge. For a write each intermediate address would be **written**, and a glitch into
+storage is permanent. A clock edge is precisely the mechanism that says "sample after
+everything has settled."
+
+Secondary: with a combinational write and a combinational read on the same array, a
+read-during-write depends on which `always` block the simulator evaluates first — a race
+with no ordering guarantee, so the design could behave differently in Icarus and ModelSim.
+Non-blocking assignments in a clocked block make it well defined.
+
+Note for Phase B: a 1 KB array with an **asynchronous** read will synthesize to distributed
+LUT RAM, not block RAM, because Artix-7 BRAM requires a registered read.
+
+### Verification
+
+Phase 3 of the testbench, at PC 600, running after the phase-2 checks so it can reuse
+`x5`–`x12`. Six checks, each chosen so a plausible wrong implementation fails:
+
+| Check | Expected | Fails if |
+|---|---|---|
+| `SW` round trip | `0x11223344` | wrong byte order → `0x44332211` (four distinct bytes) |
+| `SB` into the Tier-5 word | `0x807F3444` | neighbouring bytes clobbered → `0x00000044` |
+| `SB` at byte offset 2 | `0x80443444` | byte *select* wrong, not merely width |
+| `SH` at offset 2 | `0x33443344` | halfword landed at the base instead of the upper half |
+| misaligned `SH` at `0x91` | `0xAABBCCDD` unchanged | alignment guard missing |
+| `sw x5, -16(x11)` | `0x11223344` | **S-immediate not sign-extended** — offset becomes +4080, the address leaves the 1 KB array, the write vanishes and the load returns 0 |
+
+The last row is the direct regression test for bug 1.
+
+Also confirmed incidentally: **store-then-load of the same address needs no memory
+forwarding.** The store commits on the edge that ends its MEM cycle, which is the edge that
+begins the load's MEM cycle, and the read is combinational — so the load sees the new value.
+Three adjacent store/load pairs in the program exercise this.
+
+### What is still missing
+
+The test program keeps every store's source registers **four or more instructions old**,
+because the hazard half of Tier 6 does not exist:
+
+- `FWD_Control` has no `OPCODE_STORE` arm, so `add x5,…; sw x5,…` stores a stale value
+  **silently**. `rs1` (address) and `rs2` (data) are both affected.
+- `Stall_Control` has no `OPCODE_STORE` arm, so `lw x5,…; sw x5,…` stores garbage and the
+  distance-3 write-back case is unprotected.
+- `MEM_DATA_EX_SELECT` / `MEM_DATA_WB_SELECT` in `core_pkg.sv` and the unused
+  `logic [31:0] mem_wdata` at `EX_Stage.sv:72` are scaffolding for the store-data forward
+  mux that has not been built.
+
+A real compiled program hits these constantly, since a store usually follows the
+computation that produced its value. **The memory path is correct; the hazard handling is
+not.**
+
+### Also in this session
+
+- `REG` → `REG_B` in `operand_b_mux` (3 sites). The existing `REG_A` names the ALU *port*,
+  not the architectural register, so `REG_B` is the missing half rather than a new
+  convention. `RS1`/`RS2` would be more ISA-faithful but touches more and muddies the
+  port/field distinction the mux names are built around. All checks passed unchanged, which
+  is the proof a pure rename is pure.
+- Corrected the assertion count in the docs from 38 to **37** — the earlier figure counted
+  the `ALL TESTS PASSED` summary line as a check.
+
+### Known defects, still deliberately unfixed
+
+- `S_IMM` is not in `ID_Stage`'s defaults block, so it infers a latch for non-store
+  instructions. Harmless — `operand_b_select` is only `S_IMMD` in the same evaluation that
+  assigns it — and `U_IMM`/`J_IMM` already behave this way. Synthesis cleanup.
+- `default lsu_operator = SW` in the store `funct3` case makes illegal encodings decode as
+  `SW`. No worse than the global `LW` default, but it is the same shape as the bug that hid
+  the `LW`/`LB` mismatch for a whole tier.
+- `SB` assigns a 32-bit RHS to an 8-bit array element, relying on implicit truncation.
+- No range check on `data_addr + data_addr_ip`; an address past 1 KB is silently dropped.
+
+---
+
 ## 2026-12-18 — Tier 5: sub-word loads (LB, LH, LBU, LHU)
 
 **Added** the four remaining loads. Touched `ID_Stage.sv`, `DRAM.sv`, `Mem_Stage.sv`.
-27 of ~37 RV32I done. 38 self-checking assertions, all passing.
+27 of ~37 RV32I done. 37 self-checking assertions, all passing.
 
 **A latent bug found before writing anything.** The scaffold's load decode had exactly one
 arm, `3'b000: lsu_operator = LB`. Per the spec that mapping is *correct* — but `LW` is

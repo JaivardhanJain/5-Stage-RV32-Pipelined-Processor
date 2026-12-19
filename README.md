@@ -12,16 +12,21 @@ dynamic branch prediction.
 
 ## Current status
 
-**27 of ~37 RV32I instructions implemented.** Every ALU instruction in the base ISA is
-complete — both register-register and register-immediate forms — as is the full load family.
-Verified in simulation by a 38-check self-checking testbench.
+**30 of ~37 RV32I instructions implemented.** Every ALU instruction in the base ISA is
+complete — both register-register and register-immediate forms — as are the full load and
+store families. Verified in simulation by a 43-check self-checking testbench.
+
+Note one gap: the store **datapath** is complete and verified, but store **hazard handling**
+is not. Forwarding and stall logic dispatch on opcode and have no `OPCODE_STORE` arm, so a
+store whose source register was produced within the previous three instructions reads a
+stale value. See [ROADMAP.md](docs/ROADMAP.md) Tier 6.
 
 | Group | Instructions | Status |
 |---|---|---|
 | R-type (register–register) | `ADD` `SUB` `SLT` `SLTU` `AND` `OR` `XOR` `SLL` `SRL` `SRA` | ✅ complete, verified |
 | I-type ALU | `ADDI` `SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI` | ✅ complete, verified |
 | Loads | `LW` `LB` `LH` `LBU` `LHU` | ✅ complete, verified |
-| Stores | — | ⬜ not started |
+| Stores | `SB` `SH` `SW` | 🟡 datapath verified; hazard logic missing |
 | Branches | — | ⬜ not started |
 | Jumps | `JAL` | 🟡 1 of 2 |
 | Upper-immediate | `LUI` `AUIPC` | ✅ complete, verified |

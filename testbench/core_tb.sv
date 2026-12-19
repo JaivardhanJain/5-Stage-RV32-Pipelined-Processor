@@ -93,6 +93,8 @@ module Core_tb;
 		// unsigned forms of the same load MUST disagree -- that is the discriminator.
 		//   data_RAM[0x40]=0x12  [0x41]=0x34  [0x42]=0x7F  [0x43]=0x80  (little-endian)
 		write_data(32'h40, 32'h807F3412);
+		// A second known word, used only by the misaligned-store test below.
+		write_data(32'h90, 32'hAABBCCDD);
 
 		write_instr(  0, 32'h00000000); // nop
 
@@ -176,7 +178,53 @@ module Core_tb;
 		write_instr(332, 32'h04002683); // lw   x13, 0x40(x0)
 		write_instr(336, 32'h00068713); // addi x14, x13, 0    -> 0x807F3412
 
-		for (i = 340; i < 420; i = i + 1)
+		for (i = 340; i < 600; i = i + 1)
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+
+		// ================= STORES (Tier 6) =================
+		// Runs AFTER the phase-2 results are checked, so it may reuse x5..x12.
+		// Every store's source registers are produced >=4 instructions earlier:
+		// store forwarding and store stalls are NOT implemented yet (steps 3-5),
+		// so this phase deliberately exercises the memory path in isolation.
+		write_instr(600, 32'h112232B7); // lui  x5, 0x11223   -> 0x11223000
+		write_instr(604, 32'h34428293); // addi x5, x5, 0x344 -> 0x11223344 (4 distinct bytes)
+		write_instr(608, 32'h0B000593); // addi x11, x0, 0xB0 -> base for the negative offset
+		write_instr(612, 32'h00000000); // nop   -- spacing, see note above
+		write_instr(616, 32'h00000000); // nop
+		write_instr(620, 32'h00000000); // nop
+
+		// SW round trip. 0x11223344 has four distinct bytes, so a wrong byte order
+		// comes back as 0x44332211 rather than looking plausible.
+		write_instr(624, 32'h08502023); // sw   x5,  0x80(x0)
+		write_instr(628, 32'h08002303); // lw   x6,  0x80(x0)  -> 0x11223344
+
+		// SB must write ONE byte and leave the other three alone. 0x40 holds the
+		// Tier-5 preload 0x807F3412, so a correct SB gives 0x807F3444 -- anything
+		// like 0x00000044 means the neighbouring bytes were clobbered.
+		write_instr(632, 32'h04500023); // sb   x5,  0x40(x0)  (writes 0x44)
+		write_instr(636, 32'h04002383); // lw   x7,  0x40(x0)  -> 0x807F3444
+
+		// SB at a non-zero byte offset: proves byte SELECT, not just byte width.
+		write_instr(640, 32'h04500123); // sb   x5,  0x42(x0)  (writes 0x44 at byte 2)
+		write_instr(644, 32'h04002483); // lw   x9,  0x40(x0)  -> 0x80443444
+
+		// SH writes two bytes into the UPPER half of the word stored at 0x80.
+		write_instr(648, 32'h08501123); // sh   x5,  0x82(x0)  (writes 0x3344)
+		write_instr(652, 32'h08002403); // lw   x8,  0x80(x0)  -> 0x33443344
+
+		// MISALIGNED SH: address 0x91 is odd, so the write must be SUPPRESSED.
+		// 0x90 holds 0xAABBCCDD; if any byte changes, the alignment guard failed.
+		write_instr(656, 32'h085018A3); // sh   x5,  0x91(x0)  (must do nothing)
+		write_instr(660, 32'h09002503); // lw   x10, 0x90(x0)  -> 0xAABBCCDD unchanged
+
+		// NEGATIVE OFFSET: the discriminator for S-immediate sign extension.
+		// x11 = 0xB0, so -16 must address 0xA0. Without sign extension the offset
+		// becomes +4080, the address lands past the 1 KB array, the write vanishes,
+		// and the load below returns 0.
+		write_instr(664, 32'hFE55A823); // sw   x5,  -16(x11)  -> writes 0xA0
+		write_instr(668, 32'h0A002603); // lw   x12, 0xA0(x0)  -> 0x11223344
+
+		for (i = 672; i < 800; i = i + 1)
 			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
 
 		#6 reset = 1'b0;
@@ -237,6 +285,23 @@ module Core_tb;
 		$display("  --- byte select / load-use ---");
 		check_reg(12, core_proc.InstructionDecode_Module.register_file.RF[12].RF.data_op, 32'h00000034, "LB");
 		check_reg(14, core_proc.InstructionDecode_Module.register_file.RF[14].RF.data_op, 32'h807F3412, "LUse");
+		$display("===============================================");
+
+		// ---- phase 3: stores (x5..x12 are reused here) ----
+		#260;
+		$display("");
+		$display("============== STORE TEST RESULTS =============");
+		$display("  stored value x5 = 0x11223344");
+		check_reg( 6, core_proc.InstructionDecode_Module.register_file.RF[6].RF.data_op,  32'h11223344, "SW");
+		$display("  --- SB must not disturb neighbouring bytes ---");
+		check_reg( 7, core_proc.InstructionDecode_Module.register_file.RF[7].RF.data_op,  32'h807F3444, "SB");
+		check_reg( 9, core_proc.InstructionDecode_Module.register_file.RF[9].RF.data_op,  32'h80443444, "SBsel");
+		$display("  --- SH width and placement ---");
+		check_reg( 8, core_proc.InstructionDecode_Module.register_file.RF[8].RF.data_op,  32'h33443344, "SH");
+		$display("  --- misaligned SH must be suppressed ---");
+		check_reg(10, core_proc.InstructionDecode_Module.register_file.RF[10].RF.data_op, 32'hAABBCCDD, "SHmis");
+		$display("  --- negative S-immediate ---");
+		check_reg(12, core_proc.InstructionDecode_Module.register_file.RF[12].RF.data_op, 32'h11223344, "SWneg");
 		$display("===============================================");
 
 		if (errors == 0)

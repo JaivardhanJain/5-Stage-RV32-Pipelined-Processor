@@ -185,10 +185,18 @@ reduce (see [ROADMAP.md](ROADMAP.md)).
 
 ## 6. Known limitations
 
-- **No stores.** `DRAM` has a `wdata_ip` input that nothing drives, and no write port or
-  byte write-enables. All five loads are implemented and verified.
-- **Misaligned accesses drive `32'hz`** rather than raising a trap, since there are no
-  exceptions. An `LH` at an odd address or an `LW` not on a 4-byte boundary yields high-Z.
+- **Stores have no hazard handling.** The datapath is complete and verified — S-type
+  immediate, `mem_wdata` driven from `rs2`, and a clocked byte-enabled write port in `DRAM`.
+  But `FWD_Control` and `Stall_Control` both dispatch on opcode and have **no
+  `OPCODE_STORE` arm**, so a store whose `rs1` or `rs2` was produced within the previous
+  three instructions reads a stale value, silently. `MEM_DATA_EX_SELECT` /
+  `MEM_DATA_WB_SELECT` in the package and the unused `mem_wdata` at `EX_Stage.sv:72` are
+  scaffolding for the store-data forward mux that has not been built.
+- **Misaligned accesses are silent** rather than raising a trap, since there are no
+  exceptions. A misaligned **load** yields `32'hz` from `Mem_Stage`; a misaligned **store**
+  performs no write at all. The asymmetry is deliberate: a check must sit no later than the
+  commit point, and for a store that is the memory array itself, so the guard lives in
+  `DRAM` rather than in the LSU.
 - **Latent defects in the memory path**, deferred to the synthesis cleanup: `DRAM`'s
   `default` arm assigns a 32-bit literal to a 24-bit target and leaves `[7:0]` unassigned;
   `load_data_op` is unassigned when `data_req_ip` is low; `Mem_Stage`'s outer `case` has no

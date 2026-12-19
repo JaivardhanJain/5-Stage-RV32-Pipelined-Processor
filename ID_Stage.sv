@@ -104,6 +104,9 @@ module ID_Stage (
   // U-Type Immediate
   logic [31:0] U_IMM;
 
+  // S-Type Immediate
+  logic [11:0] S_IMM;
+
   // Mux to select values for operand 2 or source reg 1. 
   operand_a_mux operand_a_select;
 
@@ -164,7 +167,7 @@ module ID_Stage (
 
         // RV321 ALU Instr.
         operand_a_select = REG_A;
-        operand_b_select = REG;
+        operand_b_select = REG_B;
         writeback_mux = READ_ALU_RESULT;
         case({valid_instr_to_decode[31:25], valid_instr_to_decode[14:12]})
           10'b0000_000_000: alu_operator = ALU_ADD; // ADD
@@ -246,6 +249,29 @@ module ID_Stage (
         operand_b_select = U_IMMD;
       end
 
+      OPCODE_STORE: begin
+        en_lsu = 1'b1;
+
+        S_IMM = {valid_instr_to_decode[31:25], valid_instr_to_decode[11:7]};
+
+        operand_a_select = REG_A;
+        operand_b_select = S_IMMD;
+
+
+        alu_operator = ALU_ADD;
+        mem_wdata = regfile_b_out;
+        
+
+        case(valid_instr_to_decode[14:12]) 
+          3'b000: lsu_operator = SB; // Store Byte
+          3'b001: lsu_operator = SH; // Store Halfword
+          3'b010: lsu_operator = SW; // Store Word
+          //3'b011: lsu_operator = SD; // Store Double Word (only in RV64)
+          default lsu_operator = SW;
+        endcase
+
+      end
+
     endcase
   end
 
@@ -272,10 +298,11 @@ module ID_Stage (
 
   always @(*) begin
     case(operand_b_select)
-      REG: alu_operand_b_ex = regfile_b_out;
+      REG_B: alu_operand_b_ex = regfile_b_out;
       I_IMMD: alu_operand_b_ex = $signed(valid_instr_to_decode[I_IMM_MSB:I_IMM_LSB]);
       J_IMMD: alu_operand_b_ex = J_IMM;
       U_IMMD: alu_operand_b_ex = U_IMM;
+      S_IMMD: alu_operand_b_ex = $signed(S_IMM);
       OPB_NOP: alu_operand_b_ex = 32'bz;
     endcase
   end

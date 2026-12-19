@@ -91,4 +91,33 @@ module DRAM (
     end
   end
 
+  // Write Addr and Data.
+  always @(posedge clock) begin
+    if (data_req_ip) begin
+      case (lsu_operator)
+        SB: begin
+          data_RAM[data_addr + data_addr_ip] <= wdata_ip[7:0];
+        end
+        SH: begin
+          case (data_addr_ip[0])
+            1'b0: begin
+              data_RAM[data_addr + data_addr_ip]     <= wdata_ip[7:0];
+              data_RAM[data_addr + data_addr_ip + 1] <= wdata_ip[15:8];
+            end
+          endcase
+        end
+        SW: begin
+          case (data_addr_ip[1:0])
+            2'b0: begin
+              data_RAM[data_addr + data_addr_ip]     <= wdata_ip[7:0];
+              data_RAM[data_addr + data_addr_ip + 1] <= wdata_ip[15:8];
+              data_RAM[data_addr + data_addr_ip + 2] <= wdata_ip[23:16];
+              data_RAM[data_addr + data_addr_ip + 3] <= wdata_ip[31:24];
+            end
+          endcase
+        end
+      endcase
+    end
+  end
+
 endmodule

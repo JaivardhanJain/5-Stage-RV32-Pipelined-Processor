@@ -129,7 +129,7 @@ package CORE_PKG;
   } operand_a_mux;
 
   typedef enum logic [2:0] {
-    REG = 3'b000,
+    REG_B = 3'b000,
     I_IMMD = 3'b001,
     S_IMMD = 3'b010,
     U_IMMD = 3'b011,
