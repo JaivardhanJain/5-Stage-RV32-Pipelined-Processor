@@ -40,6 +40,9 @@ module EX_Stage (
   input logic [31:0] ex_pc_addr_pt_ip,
   input logic [31:0] ex_uimmd_pt_ip,
 
+  //Pass-Through to Forward Controller for store-data hazards.
+  input logic [4:0] ex_src2_addr_pt_ip,
+
   // Pass-Through to Fetch based on Flush Controller and Writeback
   input pc_mux pc_mux_ip,
   input logic [31:0] pc_branch_offset_ip,
@@ -49,6 +52,9 @@ module EX_Stage (
   output load_store_func_code ex_lsu_operator_pt_op,
   output logic [31:0] mem_wdata_pt_op,
   output logic [4:0] ex_write_reg_addr_pt_op,
+
+  //Outputs of Pass-Through Signals to Forward Controller for store-data hazards.
+  output logic [4:0] ex_src2_addr_pt_op,
 
   // Outputs to LSU, MEM, and Fetch
   output logic [31:0] alu_result_op,
@@ -91,15 +97,16 @@ module EX_Stage (
 
   // EX-MEM Pipeline Buffer
   always @(posedge clock) begin
-    lsu_enable_pt_op <= lsu_enable_pt_ip;
-    ex_lsu_operator_pt_op <= ex_lsu_operator_pt_ip;
-    mem_wdata_pt_op <= mem_wdata_pt_ip;
-    alu_result_op <= alu_result;
-    alu_valid_op <= alu_valid;
-    ex_wb_mux_op <= ex_wb_mux_ip;
+    lsu_enable_pt_op        <= lsu_enable_pt_ip;
+    ex_lsu_operator_pt_op   <= ex_lsu_operator_pt_ip;
+    mem_wdata_pt_op         <= mem_wdata;
+    alu_result_op           <= alu_result;
+    alu_valid_op            <= alu_valid;
+    ex_wb_mux_op            <= ex_wb_mux_ip;
     ex_write_reg_addr_pt_op <= ex_write_reg_addr_pt_ip;
-    ex_pc_addr_pt_op <= ex_pc_addr_pt_ip;
-    ex_uimmd_pt_op <= ex_uimmd_pt_ip;
+    ex_pc_addr_pt_op        <= ex_pc_addr_pt_ip;
+    ex_uimmd_pt_op          <= ex_uimmd_pt_ip;
+    ex_src2_addr_pt_op      <= ex_src2_addr_pt_ip;
   end
 
   // Forwarding Selection
@@ -109,11 +116,6 @@ module EX_Stage (
   // Forward Values for Source Register 1
   always @(*) begin
     case (fa_mux_ip) 
-      /**
-      * Task 2
-      * Based on the Foward A Mux, how do we select the appropriate values? 
-      *
-      */
       EX_RESULT_SELECT: alu_operand_a = alu_result_op;
       WB_RESULT_SELECT: alu_operand_a = fw_wb_data;
       ORIGINAL_SELECT: alu_operand_a = alu_operand_a_ip; 
@@ -124,17 +126,21 @@ module EX_Stage (
   // Forward Values for Source Register 2
   always @(*) begin
     case (fb_mux_ip) 
-      /**
-      * Task 2
-      * Based on the Foward B Mux, how do we select the appropriate values? 
-      *
-      */
       EX_RESULT_SELECT: alu_operand_b = alu_result_op;
       WB_RESULT_SELECT: alu_operand_b = fw_wb_data;
       ORIGINAL_SELECT: alu_operand_b = alu_operand_b_ip; 
       default: alu_operand_b = alu_operand_b_ip;
     endcase
   end
+
+  //Forward Values stored in Mem from stores to EX/MEM buffer
+  always @(*) begin
+    case (fb_mux_ip)
+      MEM_DATA_EX_SELECT: mem_wdata = alu_result_op;
+      MEM_DATA_WB_SELECT: mem_wdata = fw_wb_data;
+      default:            mem_wdata = mem_wdata_pt_ip;
+    endcase
+  end 
 
   Flush_Control U_FLUSH (
     .reset(reset),

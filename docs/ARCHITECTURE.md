@@ -155,9 +155,50 @@ sitting in the EX/MEM and MEM/WB buffers, and drives two mux selects:
 | `ORIGINAL_SELECT` (0) | no hazard | the register-file read value |
 | `EX_RESULT_SELECT` (1) | forward from EX/MEM | the local registered `alu_result_op` |
 | `WB_RESULT_SELECT` (3) | forward from MEM/WB | `fw_wb_data` (the write-back data) |
+| `MEM_DATA_EX_SELECT` (4) | forward from EX/MEM **to the store data** | `alu_result_op`, into `mem_wdata` |
+| `MEM_DATA_WB_SELECT` (5) | forward from MEM/WB **to the store data** | `fw_wb_data`, into `mem_wdata` |
 
 EX/MEM is tested **before** MEM/WB so the newest value wins when a register was written
 twice in flight. Comparisons use `===`/`!==` because decode signals can be high-Z.
+
+The last two codes exist because **a store's `rs2` does not go to the ALU.** Operand B
+carries the S-type immediate, so emitting `EX_RESULT_SELECT` on `fb_mux` for a store would
+replace the offset and compute `rs1 + forwarded_data`. The `MEM_DATA_*` codes match no arm in
+the operand-B mux — they fall through its `default`, the immediate survives, and a third mux
+on `mem_wdata` picks them up instead. One select line, two consumers, disambiguated by the
+encoding.
+
+### 5.1a MEM→MEM store-data forwarding
+
+A store needs its data in **MEM**, one stage later than an ALU op needs its operands. That
+one stage of slack is why a load feeding a store costs **no bubble at all**:
+
+```
+lw  x5, 0(x1)     IF  ID  EX  MEM  WB
+sw  x5, 0(x6)         IF  ID  EX   MEM     <- needs data in the same cycle the load is in WB
+```
+
+The EX-stage mux cannot reach this, because the store passes through EX one cycle *before*
+the loaded word exists — `alu_result_op` for a load holds the effective **address**. So a
+second mux lives in `Mem_Stage`, selecting between the buffered `mem_wdata_pt_ip` and
+`fw_wb_data_ip`, driven by a one-bit `mem_wdata_mux_op` that `FWD_Control` computes as a
+continuous `assign` *outside* its opcode `case` — that block asks what the instruction in EX
+needs, while this asks about a different instruction in a different stage.
+
+Two consequences worth knowing:
+
+- **The MEM mux is downstream, so when both fire it wins.** For an ALU producer at distance 1
+  both forward identical values; for a load producer they differ and the MEM mux silently
+  corrects the EX mux. No suppression logic was needed. It also fixes producers whose
+  write-back source is not the ALU (`READ_PC4`, `READ_REGFILE`), where `EX_RESULT_SELECT` was
+  always wrong.
+- **No priority logic is needed** on the MEM comparison. When a store is in MEM, everything in
+  MEM/WB is older than it — MEM/WB holds exactly the instruction immediately before, so there
+  is only one candidate.
+
+This required one new pipeline register: `rs2`'s *address* through the EX/MEM buffer, since
+`FWD_Control` otherwise only knows the `rs2` of the instruction in EX. The *opcode* needed
+none — `ex_lsu_en` and `ex_lsu_operator` are already EX/MEM outputs.
 
 ### 5.2 Write-back stall
 
@@ -168,6 +209,26 @@ distance-3 conflict and stalls one cycle.
 Critically, the stall is **suppressed** when the same register also matches the EX/MEM or
 MEM/WB destination — in that case a newer value is available by forwarding, and stalling
 would be both unnecessary and wrong (it would diverge from the reference behaviour).
+
+Each suppression term is gated on **that stage's write-enable**, not on the address alone. A
+destination register is an address *plus* an enable, and the address alone means nothing: a
+store carries `imm[4:0]` in its `rd` field, so matching its "destination" would suppress a
+stall that nothing then forwards. B-type has the same property (`imm[4:1|11]` sits where `rd`
+does), so branches inherit the fix.
+
+### 5.2a Stores stall asymmetrically
+
+A store is the only instruction whose two source operands have different hazard requirements,
+because they are consumed in different stages:
+
+| operand | holds | consumed in | needs a bubble when a load produces it? |
+|---|---|---|---|
+| `rs1` | base address | **EX** | **yes** — forwarding cannot reach a load result that early |
+| `rs2` | data to store | **MEM** | **no** — §5.1a covers it |
+
+So `OPCODE_STORE`'s arm in `Stall_Control` is a hybrid: `OPCODE_OPIMM`'s load-use test
+(`src1` only) plus `OPCODE_OP`'s write-back test (`src1 || src2`). At distance 3 the asymmetry
+disappears — no forwarding path reaches either operand, so both are checked.
 
 ### 5.3 Flush
 
@@ -185,13 +246,16 @@ reduce (see [ROADMAP.md](ROADMAP.md)).
 
 ## 6. Known limitations
 
-- **Stores have no hazard handling.** The datapath is complete and verified — S-type
-  immediate, `mem_wdata` driven from `rs2`, and a clocked byte-enabled write port in `DRAM`.
-  But `FWD_Control` and `Stall_Control` both dispatch on opcode and have **no
-  `OPCODE_STORE` arm**, so a store whose `rs1` or `rs2` was produced within the previous
-  three instructions reads a stale value, silently. `MEM_DATA_EX_SELECT` /
-  `MEM_DATA_WB_SELECT` in the package and the unused `mem_wdata` at `EX_Stage.sv:72` are
-  scaffolding for the store-data forward mux that has not been built.
+- **No control flow beyond `JAL`.** The six branches need a comparator unit that does not
+  exist (`comparator_func_code` is declared in the package and nothing drives it) and a
+  generalized `Flush_Control`, which currently fires only on `pc_mux == ALU_RESULT`.
+- **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
+  → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a
+  bubble on every `lw`/`sw` pair, which is the right trade in simulation; it is worth
+  measuring once Vivado is in the loop.
+- **An `x` reaches decode in one window** (t=528 in the current test program), traced to
+  `valid_instr_to_decode` at `ID_Stage.sv:362`. Harmless today because `===` against `x` is
+  false, but it will matter when `===` is stripped for synthesis.
 - **Misaligned accesses are silent** rather than raising a trap, since there are no
   exceptions. A misaligned **load** yields `32'hz` from `Mem_Stage`; a misaligned **store**
   performs no write at all. The asymmetry is deliberate: a check must sit no later than the

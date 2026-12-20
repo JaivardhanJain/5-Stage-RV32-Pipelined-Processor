@@ -4,8 +4,8 @@
 
 30 of ~37 base-integer instructions are done — every ALU instruction in the base ISA, both
 U-type, and the full load and store families. The remaining 7 are grouped below by how much
-new machinery each requires. Tiers 1–5 are complete and Tier 6's datapath is done; what is
-left is **store hazard handling**, control flow, and the comparator that does not yet exist.
+new machinery each requires. Tiers 1–6 are complete; what is left is **control flow** and
+the comparator that does not yet exist.
 
 | Tier | Difficulty | Instructions | What's new |
 |---|---|---|---|
@@ -15,7 +15,7 @@ left is **store hazard handling**, control flow, and the comparator that does no
 | ~~4~~ | ~~Easy–Med~~ | ~~`LUI` `AUIPC`~~ | ✅ **done** — both route through the ALU as `operand_a + (imm<<12)`, differing only in operand A (PC vs a new `ZERO` mux source). Routing `LUI` through the ALU rather than the `uimmd` passthrough is what makes forwarding work. |
 | ~~5~~ | ~~Medium~~ | ~~`LB` `LH` `LBU` `LHU`~~ | ✅ **done** — `DRAM` returns the sub-word right-aligned with zeros above, `Mem_Stage` is the only place signedness is decided. Memory was flipped to **little-endian** first, since byte selection depends on it. |
 | 6a | ~~Medium~~ | ~~`SB` `SH` `SW`~~ | ✅ **datapath done** — S-type immediate, `mem_wdata` driven from `rs2` (which bypasses the ALU, which is why operand B is free for the offset), and a clocked byte-enabled write port in `DRAM` with alignment guards that suppress the write. |
-| 6b | **Medium–Hard** | *(no new instructions)* | ⬜ **store hazard handling.** `FWD_Control` and `Stall_Control` both dispatch on opcode and have no `OPCODE_STORE` arm, so a store reads stale `rs1` *and* stale `rs2`. Needs the `MEM_DATA_EX_SELECT`/`MEM_DATA_WB_SELECT` codes already in `core_pkg.sv` and the unused `mem_wdata` mux at `EX_Stage.sv:72`. A store needs its data only in MEM, one stage later than an ALU op needs operands — so MEM→MEM forwarding could avoid the load-then-store stall entirely. |
+| ~~6b~~ | ~~Medium–Hard~~ | *(no new instructions)* | ✅ **done** — `OPCODE_STORE` arms in both hazard units, plus **MEM→MEM store-data forwarding**: a store needs its data in MEM, one stage later than an ALU op needs operands, so `lw`/`sw` back-to-back forwards WB→MEM with zero bubbles rather than stalling. Chosen over the simpler stall because that pattern is ubiquitous in compiled code and the slack is a real property of the pipeline. The MEM mux is downstream of the EX one, so it silently corrects the EX forward for load producers with no suppression logic. Also gated `Stall_Control`'s suppression terms on per-stage write-enables — a store's `imm[4:0]` masquerading as `rd` could cancel a needed stall, and **B-type has the same defect**, so Tier 7 inherits the fix. |
 | 7 | **Hard** | `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU` | Needs a comparator unit and a **generalized `Flush_Control`** — currently it only fires on `pc_mux == ALU_RESULT` for `JAL`. The first branch is the single hardest instruction in Phase A. |
 | 8 | Hard | `JALR` | Register-based target, flush, and `rd = PC+4`. |
 
@@ -33,9 +33,9 @@ real compiled C.
 | ~~Tier 4~~ | ✅ done |
 | ~~Tier 5~~ | ✅ done |
 | ~~Tier 6a (store datapath)~~ | ✅ done |
-| Tier 6b (store hazards) | ~1.5 h |
+| ~~Tier 6b (store hazards)~~ | ✅ done |
 | Tiers 7–8 (control flow) | ~3.5 h |
-| **Phase A remaining** | **~5 h focused; budget ~8 h** |
+| **Phase A remaining** | **~3.5 h focused; budget ~6 h** |
 
 Tier 7 is the cliff — the first branch changes shared infrastructure, so budget generously.
 

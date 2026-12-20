@@ -7,6 +7,258 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-20 — Tier 6b: store hazard handling, and MEM→MEM forwarding
+
+**Added** an `OPCODE_STORE` arm to both hazard units, a second store-data forwarding path
+that acts in MEM rather than EX, and write-enable gating on the stall-suppression logic.
+Touched `FWD_Control.sv`, `EX_Stage.sv`, `Mem_Stage.sv`, `Stall_Control.sv`, `ID_Stage.sv`,
+`Core.sv`, `testbench/core_tb.sv`. **30 of ~37 RV32I, 53 assertions passing.** Stores are
+now complete: datapath *and* hazards.
+
+### The problem Tier 6a left behind
+
+6a drove `mem_wdata` from `RF[rs2]` and built the `DRAM` write port, but neither hazard unit
+had an `OPCODE_STORE` arm. Both tests and docs flagged this: phase 3 of the testbench kept
+every store's source registers four or more instructions old *on purpose*, so the memory path
+could be verified in isolation. `add x5,…` / `sw x5,…` back to back stored a stale value,
+silently.
+
+### A store's two operands have different hazard requirements
+
+This is the organising fact of the whole tier, and it is unique to stores.
+
+| operand | holds | consumed in | forwarding reaches it? |
+|---|---|---|---|
+| `rs1` | base address | **EX** (the ALU adds the offset) | only the ordinary EX-stage muxes |
+| `rs2` | data to store | **MEM** (the array write) | EX-stage muxes *and* a MEM-stage path |
+
+Every other instruction consumes both operands in EX. A store consumes its data one stage
+later, and that one stage is worth a stall.
+
+### Why `rs2` needs its own forwarding codes
+
+`fb_mux_ip` drives `alu_operand_b` at `EX_Stage.sv:131`. For a store, `alu_operand_b` is the
+**S-type immediate** — operand B was given to the offset precisely because `rs2` bypasses the
+ALU. So emitting `EX_RESULT_SELECT` on `fb_mux` for a store would replace the offset with the
+forwarded value and compute `rs1 + forwarded_data` instead of `rs1 + offset`.
+
+`MEM_DATA_EX_SELECT` / `MEM_DATA_WB_SELECT` (already in `core_pkg.sv`, emitted and consumed
+nowhere until now) exist to say *"forward this, but to `mem_wdata`, not to `alu_operand_b`."*
+They match no arm in the operand-B mux, so they fall through its `default` and the immediate
+survives. One select line, two consumers, disambiguated by the encoding.
+
+### The design decision: MEM→MEM forwarding, not a stall
+
+With EX-stage forwarding alone, a load producing a store's data is broken — and broken in a
+*worse* way than before, because `MEM_DATA_EX_SELECT` confidently forwards `alu_result_op`,
+which for a load is the **effective address**, not the loaded word.
+
+```
+lw  x5, 0(x1)     IF  ID  EX  MEM  WB
+sw  x5, 0(x6)         IF  ID  EX   MEM
+                                    ↑
+                 store needs data here; load is in WB here
+```
+
+Two ways to fix it:
+
+1. **Stall.** Add `rs2` to the load-use condition. One bubble on every `lw`/`sw` pair.
+2. **MEM→MEM forward.** The load's data is on `fw_wb_data` in exactly the cycle the store is
+   in MEM. Zero bubbles.
+
+**We chose (2)**, for three reasons:
+
+- **`lw` then `sw` is among the most common patterns in compiled code** — copying a word, a
+  struct field, a spill/reload. A bubble there is paid constantly.
+- **The stage the data is needed in is a property of the instruction, not an accident.** A
+  store genuinely does not need its data until MEM. Stalling would be throwing away real
+  slack that the pipeline structure hands you for free.
+- **It is the honest LSU design.** A real load-store unit resolves store data late, because
+  that is when the write happens.
+
+The cost is a second mux and a comparison evaluated one stage later, which lengthens the
+path `MEM/WB buffer → WB_Stage mux → writeback_data → MEM mux → DRAM.wdata_ip`, all inside
+one cycle. Worth measuring once Vivado is in the loop (Phase B).
+
+**The elegant part:** the MEM mux sits *downstream* of the EX mux, so when both fire the MEM
+one wins. For an ALU producer at distance 1 both fire with identical values (harmless
+redundancy); for a load producer they differ and the MEM mux **silently corrects the EX
+mux's mistake**. No suppression logic was needed. As a side effect it also fixes a case
+nobody built for: a producer whose write-back source is not the ALU (`READ_PC4`,
+`READ_REGFILE`), where `EX_RESULT_SELECT` was always wrong.
+
+### Where each piece lives, and why
+
+- **The MEM-stage comparison went in `FWD_Control`,** as a continuous `assign` *outside* the
+  `always @(*)` block. That block answers "what does the instruction in **EX** need?"; this
+  asks about a different instruction in a different stage. Putting it inside the `case` would
+  have been wrong functionally too, since `id_instr_opcode_ip` describes the EX instruction.
+  Keeping all hazard detection in one module is the architectural rule: one unit decides,
+  everyone else obeys.
+- **The mux went in `Mem_Stage`,** not in `Core.sv`. Store data is LSU business. This also
+  meant rerouting `DRAM.wdata_ip` off `ex_DRAM_wdata` and through the LSU — previously the
+  store data bypassed the stage that owns it entirely.
+- **No priority logic was needed** on the MEM comparison. When a store is in MEM, everything
+  in MEM/WB is *older* than it — MEM/WB holds exactly the instruction immediately before. One
+  candidate, nothing to rank.
+- **One new pipeline register:** `rs2`'s *address* through the EX/MEM buffer. `FWD_Control`
+  had `rs2` of the instruction in EX; the MEM check needs `rs2` of the instruction in MEM.
+  The *opcode* needed no new register — `ex_lsu_en` and `ex_lsu_operator` are already EX/MEM
+  outputs, so `lsu_en && operator ∈ {SB,SH,SW}` identifies a store in MEM exactly.
+
+### `Stall_Control`: what MEM→MEM does *not* cover
+
+Two cases still need bubbles, so 5a did not remove the need for a store arm:
+
+- **Load producing the base address.** Consumed in EX, a stage before MEM→MEM can act.
+  Unreachable by forwarding at any price.
+- **Distance 3, either operand.** The store reads the register file in ID during the cycle WB
+  writes it, and by the time the store reaches MEM the MEM/WB buffer holds an instruction two
+  younger. No path reaches it.
+
+So the `OPCODE_STORE` arm is a **hybrid**: `OPCODE_OPIMM`'s load-use test (`src1` only) plus
+`OPCODE_OP`'s write-back test (`src1 || src2`). The two halves disagree about `rs2` on
+purpose, and that disagreement is the entire content of the step.
+
+**Note:** including `rs2` in the load-use test would leave all 53 checks green while
+silently spending a cycle on every `lw`/`sw` pair. The test suite cannot police this. It is a
+reasoning-only decision, which is an argument for capturing a cycle count before Phase C's
+predictor work.
+
+### The latent bug this tier made reachable (5c)
+
+`Stall_Control`'s suppression terms meant *"don't stall, something younger will forward
+this"* — but tested **addresses only**, with no write-enable check:
+
+```systemverilog
+&& (ID_src1_addr_ip !== EX_reg_dest_ip)      // no enable check
+&& (ID_src1_addr_ip !== LSU_reg_dest_ip);    // no enable check
+```
+
+A destination register is an **address plus an enable**, and the address alone means
+nothing. Tier 6a established that a store's garbage `rd` (= `imm[4:0]`) is harmless *as
+data*, because `WB_regfile_write_valid` holds the port off. It was never harmless *as a
+prediction*:
+
+```asm
+addi x31, x0, 0x777
+sb   x1, 0x11F(x0)     # imm[4:0] = 31  →  rd field reads as x31
+nop
+add  x30, x31, x0      # distance 3
+```
+
+When the `ADD` is in ID, the `SB` is in MEM and `LSU_reg_dest_ip` is 31. The term saw
+"something in MEM will write x31" and cancelled the stall. Nothing forwarded, because a store
+writes nothing. The `ADD` read stale `x31`.
+
+**Fixed by gating, not by zeroing `rd` during store decode.** Gating is four terms rather
+than one line, but: it can only *add* stalls, never remove them, so a mistake costs cycles
+instead of correctness — and **Tier 7's branches have the identical defect**, since B-type
+puts `imm[4:1|11]` where `rd` sits. Six instructions walk into this trap next tier, and now
+walk into a fixed version of it. Each term became a negated conjunction:
+
+```systemverilog
+&& !(ID_src1_addr_ip === EX_reg_dest_ip && EX_write_en)
+```
+
+The enable must sit **inside** the negation. `&& (addr !== dest) && EX_write_en` is the
+tempting form and it is wrong: it makes any stall require EX to be writing, removing stalls
+whenever EX holds a non-writing instruction.
+
+### Bugs, in the order they happened
+
+1. **`fb` chain overwrote the `fa` chain** instead of being added below it, so the store arm
+   assigned `fa_mux_op` the `MEM_DATA_*` codes. Those match no arm in the operand-A mux, so
+   `alu_operand_a` fell to `default` and kept the **stale** `rs1` — the base address stopped
+   forwarding and the data never started.
+2. **`src1`/`src2` mixed within one chain** (`src2_uses_ex` then `src1_uses_mem`). A single
+   if/else chain must be about one register throughout or the EX-before-MEM priority is
+   meaningless. Concretely: `lw x5,…` / `sw x6, 0(x5)` would forward the loaded value as the
+   **store data**, overwriting `RF[x6]`. Invisible to a compiler — both are `[4:0]`.
+3. **Missing `endcase`** on the new `mem_wdata` mux, which swallowed the `Flush_Control`
+   instantiation as a case item. Same failure shape as 6a's `DRAM` nesting bug.
+4. **`[31:0]`, then `[5:0]`, on a 5-bit register address.** Fourth and fifth appearance of
+   *the declared width is where the bug hides*. Benign here only by luck — Verilog
+   zero-extends the narrower side of a comparison.
+5. **Selector assigned data:** `assign mem_wdata_mux_op = fw_wb_data_ip;`. `FWD_Control` has
+   no 32-bit ports **by design** — it reads addresses and enables and emits selects. Same
+   confusion as `REG_B` vs `regfile_b_out` and `S_IMMD` vs `S_IMM`.
+6. **Stage mismatch inside one condition:** `store_in_mem && (ID_dest_rs2_ip === …)`. The
+   first term describes the instruction in MEM, the second the instruction in EX. This is
+   exactly the bug the new pipeline register exists to prevent. **Rule that catches it: every
+   term in a hazard condition must name the same instruction** — say which stage you are
+   asking about, then check that every signal comes from that stage's buffer.
+7. **`MEM_WB_RegWrite_en` omitted** from the MEM-forward condition — the 5c bug class,
+   reintroduced in new code while fixing it in old code.
+8. **Vocabulary collision between the two hazard units.** `FWD_Control` names a stage by the
+   buffer in front of it (`EX_MEM_dest_ip`); `Stall_Control` names it by the unit
+   (`LSU_reg_dest_ip`). **Both are `ex_write_addr_reg_op` — the instruction in MEM.** Caused
+   a reference to a nonexistent `MEM_wb_mux_ip`. When wiring across the two, check the *wire*
+   name in `Core.sv`, not the port name.
+9. **Stall arm stalled the wrong operand:** `rs2` in the load-use test instead of `rs1` —
+   exactly inverted. `rs2` feels like "the operand a store is about," but hazard logic cares
+   only **which stage consumes it**, and the later consumer is the easier one to satisfy.
+10. **De Morgan error in the gating**, plus a stray semicolon mid-expression that orphaned
+    the following `&&`.
+
+### Verification: phases 4 and 5
+
+Phase 4 (ALU producers) and phase 5 (load producers) were added, +10 checks → **53**.
+
+Phase 4 was written **before** the forwarding worked and run as a negative control against a
+scratch build with the `OPCODE_STORE` arm stripped out — all five failed with the exact
+predicted stale values (`0x30` from phase 1's `SLLI`, `0x3FFFFFFC` from `SRLI`, and `0` where
+a bad base put the write outside the 1 KB array). A test that passes on a broken core is
+worthless; this proved discrimination rather than assuming it.
+
+Phase 5 was deliberately written **before** 5b and 5c, so there were failing tests to fix
+rather than passing ones to trust. It landed at 2 pass / 3 fail, each failure showing the
+precise predicted value — `0x0000000e` (phase 1's `ORI` result, still in `x16`) and `0x0AA`
+(the stale `x31`). Diagnosing from an exact expected-wrong value is far stronger evidence
+than a generic mismatch.
+
+`LD1fb` — `lw` immediately followed by `sw` of the loaded register — is the headline check:
+it passes with **zero stalls**, and is the single case MEM→MEM forwarding exists for.
+
+**Testbench trap found the hard way.** The `#94`/`#160`/`#260` delays do not gate execution —
+the program runs continuously from reset, so **phase 4's instructions execute well before the
+phase-2 and phase-3 checks fire**. The first attempt reused `x7`–`x10` and silently broke
+four previously-passing store checks. Phases 4 and 5 now use register sets disjoint from
+everything checked later (`x18`–`x29` and `x1`–`x4`/`x13`/`x15`–`x17`/`x30`–`x31`), with a
+comment recording the constraint. Any future phase inherits it.
+
+Phase 5 also needed a data word whose *value is an address* (`0x138` holds `0x00000124`), so
+that a load can produce a store's base register.
+
+### Waveform checks
+
+Beyond the assertions, three signals were checked directly in the VCD, because a passing
+suite could not distinguish correct new logic from inert new logic:
+
+- `store_in_mem` toggles high **exactly 11 times** — the program contains exactly 11 stores.
+- `mem_src2_reg_addr` tracks `fwd_src2_reg_addr` **exactly 2 ns behind on every transition** —
+  a one-cycle delay at a 2 ns period, confirming the pass-through register and nothing else.
+- `mem_wdata_mux_op` asserts for **exactly two single-cycle windows, 30 ns (15 instructions)
+  apart** — the gap between the stores at PC 804 and PC 864, i.e. the only two cases in the
+  whole program where a store's `rs2` producer is in WB while the store is in MEM. No
+  spurious assertions.
+
+### Known-unfixed
+
+- **`fw_mem_alu_data`** is still commented out in `EX_Stage`'s port list — scaffolding for a
+  different idea (forwarding MEM-stage data back into EX). Misleading next to the real
+  store-data path; should be deleted.
+- **An `x` on `fwd_src2_reg_addr` at t=528**, in the dead NOP region between phases 3 and 4,
+  traced to `valid_instr_to_decode` going `x` at `ID_Stage.sv:362` — the IF stage handed
+  decode an undefined word. Predates Tier 6. Harmless now (`===` against `x` is false, and
+  `store_in_mem` must also be true), but an `x` in the instruction path will matter when
+  Phase B strips `===` for synthesis.
+- **`SB` still assigns a 32-bit RHS** to an 8-bit array element in `DRAM`. Truncates
+  correctly; cosmetically inconsistent with `SH`/`SW`.
+- **`reset` is unused** in both `FWD_Control` and `Stall_Control`.
+
+---
+
 ## 2026-12-19 — Tier 6 part 1: the store datapath (SB, SH, SW)
 
 **Added** store decode, the S-type immediate, and a write port on `DRAM`. Touched

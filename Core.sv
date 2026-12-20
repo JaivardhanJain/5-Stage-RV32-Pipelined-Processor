@@ -63,6 +63,7 @@ module Core (
 	logic ex_lsu_en;                                                           // sanme pass through signals as above now once passed to the ex stage.
 	load_store_func_code ex_lsu_operator;        
 	logic [31:0] ex_DRAM_wdata;                                                //res of alu to dram
+	logic [31:0] lsu_DRAM_wdata;                                               //store data after the MEM->MEM forward mux, straight to the DRAM write port
 
 	// Writeback Mux Pass Through Signals
 	write_back_mux_selector id_wb_mux_op;                                      //wb mux sel passed through by stages fom decode to wb
@@ -87,6 +88,7 @@ module Core (
 	logic [6:0] fwd_instr_opcode;                                            //instr currently in ex's opcode so fwding unit can check if it's reading fromj a rg at all.             
 	logic [4:0] fwd_src1_reg_addr;                                           //src regs for instr currently in ex so the fwding unit can check if it is currently present in Mem / WB
 	logic [4:0] fwd_src2_reg_addr;
+	logic [4:0] mem_src2_reg_addr;                                            //rs2 of the instr currently in MEM, for store-data MEM->MEM forwarding
 
 	logic [31:0] if_instr_pc_addr;                                           //pc from fetch to mem
 	logic [31:0] id_instr_pc_addr_pt;
@@ -103,6 +105,7 @@ module Core (
 	// Foward Mux Signals
 	forward_mux_code FA;
 	forward_mux_code FB;
+	logic MEM_WDATA_SEL;                                                     //1 = take the WB value as store data (MEM->MEM forward)
 
 	// Stall signal propogated to relevant modules
 	logic stall;
@@ -145,6 +148,7 @@ module Core (
 		.instr_data_valid_ip(instr_mem_valid),
 		.instr_data_ip(instr_mem_data),
 		.mem_dest_reg_ip(ex_write_addr_reg_op),
+		.mem_wb_mux_ip(ex_wb_mux_pt),
 
 		.write_reg_addr_ip(lsu_write_addr_reg_op),
 		.wb_data_ip(writeback_data),
@@ -194,9 +198,17 @@ module Core (
 		.ID_dest_rs1_ip(fwd_src1_reg_addr), // Rs from decode stage
 		.ID_dest_rs2_ip(fwd_src2_reg_addr), // Rt from decode stage
 
+		// EX/MEM buffer outputs: identify a store sitting in MEM
+		.MEM_lsu_en_ip(ex_lsu_en),
+		.MEM_lsu_operator_ip(ex_lsu_operator),
+		.MEM_src2_addr_ip(mem_src2_reg_addr),
+
 		// Outputs to Execute Unit
 		.fa_mux_op(FA), //select lines for forwarding muxes (Rs)
-		.fb_mux_op(FB)  //select lines for forwarding muxes (Rt)
+		.fb_mux_op(FB), //select lines for forwarding muxes (Rt)
+
+		// Output to the Load Store Unit
+		.mem_wdata_mux_op(MEM_WDATA_SEL)
 	);
 
 	EX_Stage InstructionExecute_Module (
@@ -224,6 +236,9 @@ module Core (
 		.ex_pc_addr_pt_ip(id_instr_pc_addr_pt),
 		.ex_uimmd_pt_ip(id_uimmd_pt),
 
+		// Pass-Through to Forward Controller for store-data hazards
+		.ex_src2_addr_pt_ip(fwd_src2_reg_addr),
+
 		// Pass-Through to Fetch based on Flush Controller and Writeback
 		.pc_mux_ip(pc_mux_select),
 		// pc_branch offset to calculate branch address if 
@@ -234,6 +249,9 @@ module Core (
 		.ex_lsu_operator_pt_op(ex_lsu_operator),
 		.mem_wdata_pt_op(ex_DRAM_wdata),
 		.ex_write_reg_addr_pt_op(ex_write_addr_reg_op),
+
+		// Outputs of Pass-Through Signals to Forward Controller
+		.ex_src2_addr_pt_op(mem_src2_reg_addr),
 
 		// Outputs to LSU, MEM, and Fetch
 		.alu_result_op(ex_alu_result_pt),
@@ -267,6 +285,11 @@ module Core (
 		// Inputs from DRAM
 		.mem_data_ip(DRAM_load_mem_data),
 
+		// Store-data path: the buffered value, the WB value, and the select
+		.mem_wdata_pt_ip(ex_DRAM_wdata),
+		.fw_wb_data_ip(writeback_data),
+		.mem_wdata_mux_ip(MEM_WDATA_SEL),
+
 		// pass through ALU result and valid signal to writeback 
 		.wb_alu_result_pt_ip(ex_alu_result_pt),
 		.wb_alu_result_valid_pt_ip(ex_alu_result_valid_pt),
@@ -287,7 +310,10 @@ module Core (
 		.load_mem_data_op(load_mem_data),
 
 		// Output to Main Memory
-		.data_addr_valid_op(valid_mem_data_addr)
+		.data_addr_valid_op(valid_mem_data_addr),
+
+		// Output to Main Memory: store data after MEM->MEM forwarding
+		.dram_wdata_op(lsu_DRAM_wdata)
 	);
 
 	DRAM MainMemory (
@@ -300,7 +326,7 @@ module Core (
 
 		// Passthrough Inputs from Decode
 		.lsu_operator(ex_lsu_operator),
-		.wdata_ip(ex_DRAM_wdata),
+		.wdata_ip(lsu_DRAM_wdata),
 
 		// Passthrough Inputs from ALU. Get Wire that goes to 
 		// the buffer of the LSU stage

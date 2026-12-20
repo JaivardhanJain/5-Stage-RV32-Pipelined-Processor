@@ -14,19 +14,18 @@ dynamic branch prediction.
 
 **30 of ~37 RV32I instructions implemented.** Every ALU instruction in the base ISA is
 complete — both register-register and register-immediate forms — as are the full load and
-store families. Verified in simulation by a 43-check self-checking testbench.
+store families, datapath and hazard handling alike. Verified in simulation by a 53-check
+self-checking testbench.
 
-Note one gap: the store **datapath** is complete and verified, but store **hazard handling**
-is not. Forwarding and stall logic dispatch on opcode and have no `OPCODE_STORE` arm, so a
-store whose source register was produced within the previous three instructions reads a
-stale value. See [ROADMAP.md](docs/ROADMAP.md) Tier 6.
+What remains is control flow: the six branches (which need a comparator that does not yet
+exist) and `JALR`. See [ROADMAP.md](docs/ROADMAP.md).
 
 | Group | Instructions | Status |
 |---|---|---|
 | R-type (register–register) | `ADD` `SUB` `SLT` `SLTU` `AND` `OR` `XOR` `SLL` `SRL` `SRA` | ✅ complete, verified |
 | I-type ALU | `ADDI` `SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI` | ✅ complete, verified |
 | Loads | `LW` `LB` `LH` `LBU` `LHU` | ✅ complete, verified |
-| Stores | `SB` `SH` `SW` | 🟡 datapath verified; hazard logic missing |
+| Stores | `SB` `SH` `SW` | ✅ complete, verified |
 | Branches | — | ⬜ not started |
 | Jumps | `JAL` | 🟡 1 of 2 |
 | Upper-immediate | `LUI` `AUIPC` | ✅ complete, verified |
@@ -34,8 +33,18 @@ stale value. See [ROADMAP.md](docs/ROADMAP.md) Tier 6.
 Hazard handling is complete and verified for the implemented subset:
 
 - **Data forwarding** — EX/MEM and MEM/WB bypass into the EX stage, with EX/MEM priority
-- **Load-use stall** — 1-cycle bubble when a load result is needed by the next instruction
-- **Write-back stall** — resolves the read/write conflict in the non-write-through register file
+- **MEM→MEM store-data forwarding** — a store needs its data in MEM, one stage later than an
+  ALU op needs its operands, so a load feeding a store forwards from WB into MEM with **no
+  bubble at all**. This mux sits downstream of the EX-stage one, so when both fire it wins —
+  which is what corrects a load producer, whose EX-stage forward supplied the effective
+  address instead of the loaded word
+- **Load-use stall** — 1-cycle bubble when a load result is needed by the next instruction.
+  For stores this applies to the **base address only**; the store data is covered by the
+  MEM→MEM path above
+- **Write-back stall** — resolves the read/write conflict in the non-write-through register
+  file. Its suppression terms are gated on each stage's write-enable, so an instruction
+  carrying a bogus `rd` field (stores, and branches once they exist, put `imm` bits there)
+  cannot cancel a stall by pretending it will write
 - **Flush** — squashes 2 wrong-path instructions when a jump resolves in EX
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what's left and in what order.

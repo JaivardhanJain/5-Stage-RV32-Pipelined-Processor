@@ -38,6 +38,12 @@ module Mem_Stage (
   input logic [31:0] lsu_pc_addr_pt_ip,
   input logic [31:0] lsu_uimmd_pt_ip,
 
+  // Store-data path. Unlike the signals above, these are not relayed onward --
+  // they terminate here, in the mux that feeds the data memory's write port.
+  input logic [31:0] mem_wdata_pt_ip,         // RF[rs2] as read in ID, delayed by the EX/MEM buffer
+  input logic [31:0] fw_wb_data_ip,           // the value WB is committing this cycle (MEM->MEM forward source)
+  input logic mem_wdata_mux_ip,               // from FWD_Control: 1 = this store's rs2 is being written by WB right now
+
   output logic [31:0] wb_alu_result_pt_op,
   output logic wb_alu_result_valid_pt_op,
   output write_back_mux_selector lsu_wb_mux_pt_op,
@@ -50,12 +56,22 @@ module Mem_Stage (
   output logic [31:0] load_mem_data_op,      // data from load to sent to decode 
 
   // Output to Data Memory to inform that valid to read data
-  output logic data_addr_valid_op
+  output logic data_addr_valid_op,
+
+  // Output to Data Memory: the store data, after MEM->MEM forwarding
+  output logic [31:0] dram_wdata_op
 );
 
   logic valid_mem_operation;
   assign valid_mem_operation = data_gnt_i & lsu_en_ip & alu_valid_ip;
   assign data_addr_valid_op = valid_mem_operation;
+
+  // MEM->MEM store-data forward. A store needs its data in MEM, one stage later
+  // than an ALU op needs its operands, so a producer still in WB can be caught
+  // here with no stall. This mux is downstream of the EX-stage store-data mux,
+  // so when both fire it wins -- which is what corrects a load producer, whose
+  // EX-stage forward supplied the effective address instead of the loaded data.
+  assign dram_wdata_op = mem_wdata_mux_ip ? fw_wb_data_ip : mem_wdata_pt_ip;
 
   // Pipeline Buffer
   always @(posedge clock) begin

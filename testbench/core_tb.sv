@@ -95,6 +95,11 @@ module Core_tb;
 		write_data(32'h40, 32'h807F3412);
 		// A second known word, used only by the misaligned-store test below.
 		write_data(32'h90, 32'hAABBCCDD);
+		// Phase-5 sources: two data words and one word holding an ADDRESS (0x124),
+		// so that a load can produce a store's base register.
+		write_data(32'h130, 32'h0F1E2D3C);
+		write_data(32'h134, 32'h5A6B7C8D);
+		write_data(32'h138, 32'h00000124);
 
 		write_instr(  0, 32'h00000000); // nop
 
@@ -227,6 +232,103 @@ module Core_tb;
 		for (i = 672; i < 800; i = i + 1)
 			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
 
+		// ============ STORE HAZARDS (Tier 6b) ============
+		// Phase 3 kept every store's sources >=4 instructions old on purpose.
+		// This phase does the opposite: each store reads a register produced
+		// 1 or 2 instructions earlier, so it FAILS unless fa_mux / fb_mux
+		// forward. Targets 0x100..0x113 are untouched by earlier phases and
+		// are X at reset, so a store that never lands also fails on ===.
+		//
+		// Registers: x18..x23 scratch, x24/x26..x29 results. Phases 2 and 3
+		// check x5..x12 and x14 at wall-clock times AFTER this code has run,
+		// so nothing here may touch those.
+
+		// -- rs2 (store data) at distance 1 -> MEM_DATA_EX_SELECT --
+		// Unforwarded x18 still reads 0x00000030 from phase 1 (SLLI).
+		write_instr(800, 32'h11100913); // addi x18, x0, 0x111
+		write_instr(804, 32'h11202023); // sw   x18, 0x100(x0)
+		write_instr(808, 32'h10002C03); // lw   x24, 0x100(x0) -> 0x00000111
+
+		// -- rs2 at distance 2 -> MEM_DATA_WB_SELECT --
+		// Unforwarded x19 still reads 0x3FFFFFFC from phase 1 (SRLI).
+		write_instr(812, 32'h22200993); // addi x19, x0, 0x222
+		write_instr(816, 32'h00000000); // nop   -- widens the gap to 2
+		write_instr(820, 32'h11302223); // sw   x19, 0x104(x0)
+		write_instr(824, 32'h10402D03); // lw   x26, 0x104(x0) -> 0x00000222
+
+		// -- rs1 (base address) at distance 1 -> fa = EX_RESULT_SELECT --
+		// x18 is old here, so ONLY the base is hazardous. Unforwarded x20 reads
+		// 0xFFFFFFFC, the write lands outside the 1 KB array, and 0x108 stays X.
+		write_instr(828, 32'h10800A13); // addi x20, x0, 0x108
+		write_instr(832, 32'h012A2023); // sw   x18, 0(x20)
+		write_instr(836, 32'h10802D83); // lw   x27, 0x108(x0) -> 0x00000111
+
+		// -- rs1 at distance 2 -> fa = WB_RESULT_SELECT --
+		write_instr(840, 32'h10C00A93); // addi x21, x0, 0x10C
+		write_instr(844, 32'h00000000); // nop
+		write_instr(848, 32'h012AA023); // sw   x18, 0(x21)
+		write_instr(852, 32'h10C02E03); // lw   x28, 0x10C(x0) -> 0x00000111
+
+		// -- both at once: base at distance 2, data at distance 1 --
+		// Proves fa and fb resolve independently in the same cycle.
+		write_instr(856, 32'h11000B13); // addi x22, x0, 0x110
+		write_instr(860, 32'h33300B93); // addi x23, x0, 0x333
+		write_instr(864, 32'h017B2023); // sw   x23, 0(x22)
+		write_instr(868, 32'h11002E83); // lw   x29, 0x110(x0) -> 0x00000333
+
+		for (i = 872; i < 1000; i = i + 1)
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+
+		// ========= LOAD-PRODUCER STORE HAZARDS (Tier 6b) =========
+		// Phase 4 used ALU producers, which the EX-stage mux handles. These use
+		// LOAD producers, where alu_result_op holds the effective ADDRESS, not
+		// the loaded data -- so the EX-stage forward is actively wrong and only
+		// the MEM->MEM path (or a stall) can save it.
+		//
+		// Registers: x1..x4, x13, x15..x17, x30, x31. Everything else is read by
+		// a later check, and this code runs before those checks fire.
+		write_instr(900, 32'h13002083); // lw  x1, 0x130(x0)   -> 0x0F1E2D3C
+		write_instr(904, 32'h12102023); // sw  x1, 0x120(x0)   rs2 from a load, distance 1
+		write_instr(908, 32'h12002103); // lw  x2, 0x120(x0)   -> 0x0F1E2D3C
+		// Unforwarded/EX-forwarded, the stored value is the address 0x130.
+
+		// -- base address from a load, distance 1: needs a STALL (5b) --
+		// 0x138 holds 0x124, so x3 becomes an address. The base is consumed in
+		// EX, a stage earlier than the data, so MEM->MEM cannot reach it.
+		write_instr(912, 32'h13802183); // lw  x3, 0x138(x0)   -> 0x00000124
+		write_instr(916, 32'h0011A023); // sw  x1, 0(x3)
+		write_instr(920, 32'h12402203); // lw  x4, 0x124(x0)   -> 0x0F1E2D3C
+
+		// -- rs2 from a load at distance 2: MEM_DATA_WB_SELECT already covers it --
+		write_instr(924, 32'h13402683); // lw  x13, 0x134(x0)  -> 0x5A6B7C8D
+		write_instr(928, 32'h00000000); // nop
+		write_instr(932, 32'h12D02423); // sw  x13, 0x128(x0)
+		write_instr(936, 32'h12802783); // lw  x15, 0x128(x0)  -> 0x5A6B7C8D
+
+		// -- rs2 at distance 3: the register file is read in ID during the cycle
+		// WB writes it, and no forwarding path reaches that. Needs the
+		// write-back stall arm (5b).
+		write_instr(940, 32'h13002803); // lw  x16, 0x130(x0)  -> 0x0F1E2D3C
+		write_instr(944, 32'h00000000); // nop
+		write_instr(948, 32'h00000000); // nop
+		write_instr(952, 32'h13002623); // sw  x16, 0x12C(x0)
+		write_instr(956, 32'h12C02883); // lw  x17, 0x12C(x0)  -> 0x0F1E2D3C
+
+		// -- the impostor rd (5c) --
+		// A store's rd field is imm[4:0]. Offset 0x11F has imm[4:0] = 31, so the
+		// SB below looks like "an instruction that will write x31" to the
+		// suppression terms in Stall_Control, which compare addresses with no
+		// write-enable check. That cancels the write-back stall the ADD needs,
+		// and the ADD reads the stale x31 (0x0AA) instead of 0x777.
+		write_instr(960, 32'h0AA00F93); // addi x31, x0, 0x0AA  (the stale value)
+		write_instr(964, 32'h00000000); // nop
+		write_instr(968, 32'h00000000); // nop
+		write_instr(972, 32'h00000000); // nop
+		write_instr(976, 32'h77700F93); // addi x31, x0, 0x777
+		write_instr(980, 32'h10100FA3); // sb   x1, 0x11F(x0)   <- rd field = 31
+		write_instr(984, 32'h00000000); // nop
+		write_instr(988, 32'h000F8F33); // add  x30, x31, x0    -> 0x00000777
+
 		#6 reset = 1'b0;
 
 		#94;
@@ -302,6 +404,36 @@ module Core_tb;
 		check_reg(10, core_proc.InstructionDecode_Module.register_file.RF[10].RF.data_op, 32'hAABBCCDD, "SHmis");
 		$display("  --- negative S-immediate ---");
 		check_reg(12, core_proc.InstructionDecode_Module.register_file.RF[12].RF.data_op, 32'h11223344, "SWneg");
+		$display("===============================================");
+
+		// ---- phase 4: store hazards (forwarding into the store data path) ----
+		#160;
+		$display("");
+		$display("========= STORE HAZARD TEST RESULTS ==========");
+		$display("  --- rs2 (store data) forwarded ---");
+		check_reg(24, core_proc.InstructionDecode_Module.register_file.RF[24].RF.data_op, 32'h00000111, "D1fb");
+		check_reg(26, core_proc.InstructionDecode_Module.register_file.RF[26].RF.data_op, 32'h00000222, "D2fb");
+		$display("  --- rs1 (base address) forwarded ---");
+		check_reg(27, core_proc.InstructionDecode_Module.register_file.RF[27].RF.data_op, 32'h00000111, "D1fa");
+		check_reg(28, core_proc.InstructionDecode_Module.register_file.RF[28].RF.data_op, 32'h00000111, "D2fa");
+		$display("  --- both operands forwarded in one cycle ---");
+		check_reg(29, core_proc.InstructionDecode_Module.register_file.RF[29].RF.data_op, 32'h00000333, "FAFB");
+		$display("===============================================");
+
+		// ---- phase 5: store hazards with LOAD producers ----
+		#60;
+		$display("");
+		$display("====== LOAD-PRODUCER STORE HAZARD RESULTS =====");
+		$display("  --- rs2 from a load, distance 1 (MEM->MEM) ---");
+		check_reg( 2, core_proc.InstructionDecode_Module.register_file.RF[2].RF.data_op,  32'h0F1E2D3C, "LD1fb");
+		$display("  --- base from a load, distance 1 (needs stall) ---");
+		check_reg( 4, core_proc.InstructionDecode_Module.register_file.RF[4].RF.data_op,  32'h0F1E2D3C, "LD1fa");
+		$display("  --- rs2 from a load, distance 2 ---");
+		check_reg(15, core_proc.InstructionDecode_Module.register_file.RF[15].RF.data_op, 32'h5A6B7C8D, "LD2fb");
+		$display("  --- rs2 at distance 3 (write-back stall) ---");
+		check_reg(17, core_proc.InstructionDecode_Module.register_file.RF[17].RF.data_op, 32'h0F1E2D3C, "LD3fb");
+		$display("  --- store's imm[4:0] must not cancel a stall ---");
+		check_reg(30, core_proc.InstructionDecode_Module.register_file.RF[30].RF.data_op, 32'h00000777, "IMPST");
 		$display("===============================================");
 
 		if (errors == 0)

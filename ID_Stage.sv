@@ -29,6 +29,7 @@ module ID_Stage (
   input logic instr_data_valid_ip,            // If the instruction sent from MEM to decode is valid
   input logic [31:0] instr_data_ip,           // The instruction to deocde from the Fetch module
   input logic [4:0] mem_dest_reg_ip,         // Required for stalling
+  input write_back_mux_selector mem_wb_mux_ip, // whether that MEM instr really writes a reg
 
   // Inputs from WB
   input logic [4:0] write_reg_addr_ip,
@@ -399,6 +400,10 @@ module ID_Stage (
 
 		// The opcode of the current instr. in ID/EX
 		.EX_instr_opcode_ip(EX_instruction_opcode),
+
+		// Does the instr in that stage actually write a register?
+		.EX_wb_mux_ip(wb_mux_op),
+		.LSU_wb_mux_ip(mem_wb_mux_ip),
 
 		.stall_op(stall_op)
 	);

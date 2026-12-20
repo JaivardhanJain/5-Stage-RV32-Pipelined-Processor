@@ -43,16 +43,36 @@ module Instr_Mem (
       instr_RAM[i] = 0; //initialize the RAM with all zeros
   end
 
+  // Unmapped fetches read as zero instead of indexing past the end of the array.
+  // A 32-bit fetch spans instr_addr_ip .. instr_addr_ip+3, so the last legal
+  // word address is PARAM_MEM_length-4, not PARAM_MEM_length-1.
+  //
+  // Without this, a program that simply runs out of instructions walks the PC
+  // past the array, the out-of-bounds read returns X, and that X reaches decode
+  // and every downstream waveform -- which costs nothing architecturally (ID's
+  // defaults turn an undecodable instruction into a NOP) but destroys
+  // X-propagation as a debugging signal for the rest of the run.
+  //
+  // Zero is the right filler: opcode 0000000 matches no arm of the decode case,
+  // so it lands in those same defaults and retires as a NOP.
+  logic addr_in_range;
+  assign addr_in_range = (instr_addr_ip <= PARAM_MEM_length - 4);
+
   always_ff @(posedge clock) begin
     case({mem_en, instr_req_ip})
       2'b11: begin
               instr_valid_op <= 1'b1;
-              instr_data_op <= {
-                instr_RAM[instr_addr_ip+3],
-                instr_RAM[instr_addr_ip+2],
-                instr_RAM[instr_addr_ip+1],
-                instr_RAM[instr_addr_ip]
-              };
+              if (addr_in_range) begin
+                instr_data_op <= {
+                  instr_RAM[instr_addr_ip+3],
+                  instr_RAM[instr_addr_ip+2],
+                  instr_RAM[instr_addr_ip+1],
+                  instr_RAM[instr_addr_ip]
+                };
+              end
+              else begin
+                instr_data_op <= 32'h0;
+              end
             end
       default: begin
                 instr_valid_op <= 0;
