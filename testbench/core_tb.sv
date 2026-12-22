@@ -191,6 +191,61 @@ module Core_tb;
 		end
 	endtask
 
+	// ================== Phase 7 helpers (JALR) ===================
+	function [31:0] enc_jalr(input [4:0] rd, input [4:0] rs1, input [11:0] imm);
+		enc_jalr = {imm, rs1, 3'b000, rd, 7'h67};
+	endfunction
+	function [31:0] enc_jal(input [4:0] rd, input [20:0] offset);
+		enc_jal = {offset[20], offset[10:1], offset[11], offset[19:12], rd, 7'h6F};
+	endfunction
+
+	// `jalr x1, imm(rs1)` at `addr`, expected to land on 96. Same signature idea
+	// as place_branch: 12 means both target instructions ran and no poison did.
+	task place_jalr(input int addr, input [4:0] rs1, input [11:0] imm);
+		begin
+			write_instr(addr,     enc_jalr(1, rs1, imm));
+			write_instr(addr + 4, enc_addi(10, 0, 1));    // poison
+			write_instr(addr + 8, enc_addi(11, 0, 2));    // poison
+			write_instr(96,       enc_addi(12, 0, 4));    // target
+			write_instr(100,      enc_addi(13, 0, 8));
+		end
+	endtask
+
+	task check_jalr(input string name, input int addr);
+		begin
+			check_val({name, " path"}, R[10] | R[11] | R[12] | R[13], 32'd12);
+			check_val({name, " link"}, R[1], addr + 4);
+		end
+	endtask
+
+	// Target computation with no hazards nearby.
+	task jalr_case(input [11:0] base, input [11:0] imm, input string name);
+		begin
+			begin_program;
+			write_instr(4, enc_addi(5, 0, base));
+			place_jalr(40, 5, imm);
+			run_program(35);
+			check_jalr(name, 40);
+		end
+	endtask
+
+	// rs1 is produced `distance` instructions before the JALR. With same_reg the
+	// jump is `jalr x1, 0(x1)`: it must use the old x1 and then overwrite it.
+	task jalr_hazard(input logic from_load, input int distance, input logic same_reg);
+		logic [4:0] r;
+		string name;
+		begin
+			begin_program;
+			write_data(32'h200, 32'd96);
+			r = same_reg ? 5'd1 : 5'd5;
+			write_instr(40, from_load ? enc_lw(r, 0, 12'h200) : enc_addi(r, 0, 96));
+			place_jalr(40 + 4*distance, r, 0);
+			run_program(35);
+			$sformat(name, "%s d%0d %s", from_load ? "lw  " : "addi", distance, same_reg ? "rd=rs1 " : "rd!=rs1");
+			check_jalr(name, 40 + 4*distance);
+		end
+	endtask
+
 	integer i;
 	initial
 	begin
@@ -636,6 +691,46 @@ module Core_tb;
 		write_instr(44, enc_add(6, 5, 0));
 		run_program(26);
 		check_val("fake rd in MEM", R[6], 32'd7);
+		$display("===============================================");
+
+		// ---- phase 7: JALR, one freshly reset program per case ----
+		$display("");
+		$display("============== JALR TEST RESULTS ==============");
+		// Guard the encoders with hand-assembled words
+		check_val("encoder jalr x0, 0(x1)", enc_jalr(0, 1, 0), 32'h00008067);
+		check_val("encoder jal  x1, +60  ", enc_jal(1, 21'd60), 32'h03C000EF);
+
+		$display("  --- target = (rs1 + imm) with bit 0 cleared ---");
+		jalr_case(96,  0,       "96 + 0  ");
+		jalr_case(80,  16,      "80 + 16 ");
+		jalr_case(112, -12'sd16, "112 - 16");
+		jalr_case(97,  0,       "97 + 0  ");
+		jalr_case(96,  1,       "96 + 1  ");
+		// The sum is formed first, then bit 0 is cleared: 95 + 1 is 96, not 94.
+		jalr_case(95,  1,       "95 + 1  ");
+
+		$display("  --- rs1 produced 1-3 instructions earlier ---");
+		for (int ld = 0; ld < 2; ld++)
+			for (int d = 1; d <= 3; d++)
+				for (int s = 0; s < 2; s++)
+					jalr_hazard(ld, d, s);
+
+		$display("  --- one function called from two places ---");
+		// The function is a bare return, so it needs x1 while the JAL that
+		// called it is still writing it.
+		begin_program;
+		write_instr(40,  enc_jal(1, 21'd60));                 // call 100
+		write_instr(44,  enc_addi(20, 0, 1));                 // first return lands here
+		write_instr(48,  enc_jal(1, 21'd52));                 // call 100
+		write_instr(52,  enc_addi(21, 0, 1));                 // second return lands here
+		write_instr(56,  enc_jal(0, 0));                      // stop: jump to self
+		write_instr(100, enc_jalr(0, 1, 0));                  // return
+		write_instr(104, enc_addi(22, 0, 1));                 // poison
+		run_program(60);
+		check_val("first return ", R[20], 32'd1);
+		check_val("second return", R[21], 32'd1);
+		check_val("past return  ", R[22], 32'd0);
+		check_val("link register", R[1],  32'd52);
 		$display("===============================================");
 
 		if (errors == 0)

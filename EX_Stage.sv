@@ -94,7 +94,7 @@ module EX_Stage (
     case (pc_mux_ip) 
       ALU_RESULT: begin
         next_PC_addr_valid_op = alu_valid;
-        next_PC_addr_op = alu_result;
+        next_PC_addr_op = {alu_result[31:1], 1'b0};
       end
       BRANCH_RESULT: begin
         next_PC_addr_valid_op = comparator_res_valid;

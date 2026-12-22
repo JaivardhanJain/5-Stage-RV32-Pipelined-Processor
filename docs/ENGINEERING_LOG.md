@@ -7,6 +7,56 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-22 — Tier 8: JALR, and Phase A complete
+
+**Added** `JALR`: one decode arm in `ID_Stage`, one line in `EX_Stage`, and one label in each
+hazard unit. **All 37 targeted RV32I instructions are implemented** (`FENCE`, `ECALL` and
+`EBREAK` stay deferred). **147 checks passing.**
+
+### Why it was small
+
+`JALR` is `JAL` with a different target: `rs1 + imm` instead of `PC + imm`. It reuses `JAL`'s
+path (ALU computes the target, `pc_mux = ALU_RESULT`, `rd = PC + 4`), so `Flush_Control`,
+`WB_Stage` and `Core` did not change. Its immediate is I-type, which the operand-B mux already
+builds and sign-extends.
+
+### Decisions
+
+- **Bit 0 is cleared in the PC block, not in the ALU.** The spec forms `rs1 + imm` and then
+  zeroes bit 0. An ordinary `ADD` needs its bit 0, so the ALU is the wrong place.
+- **It is cleared for `JAL` too, with no check of the opcode.** `JAL`'s PC and offset are always
+  even, so the bit is already 0 and a condition would add logic for nothing.
+- **It is cleared on the sum, not on `rs1`.** `95 + 1` must give 96. Clearing `rs1`
+  first would give `94 + 1 = 95`. Phase 7 has a case for exactly this.
+- **It shares the I-type hazard arms,** since it reads only `rs1`, in EX. `JAL` reads no
+  registers and needed neither.
+
+### Bug
+
+The first decode arm was a copy of `JAL`'s, still using `PC` and the J-immediate. The suite
+passed, because no test contained a `JALR`. Decoding an I-type word as J-type reads the `rs1`
+and `funct3` bits as part of the offset.
+
+### Verification: phase 7
+
+42 checks, one program per case as in phase 6: even and odd targets, a negative offset, `rs1`
+produced 1–3 instructions earlier by `addi` or `lw`, the same with `rd == rs1`, and a function
+called from two places. That function is a bare return, so it needs `ra` while the call is still
+writing it; the write-back stall covers it.
+
+**Negative control:** 11 bugs injected one at a time into copies of the design were all caught
+by phase 7. Phases 1–6 caught only the two that break flushing for branches as well. In
+particular, dropping `JAL`'s flush went unnoticed by phases 1–6, so phase 7 also closes an old
+gap in the `JAL` coverage.
+
+### Known-unfixed
+
+- A target with bit 1 set (not 4-byte aligned) should raise an exception. There are no
+  exceptions, so it fetches a misaligned word.
+- `JALR`'s `funct3` must be 000 and is not checked.
+
+---
+
 ## 2026-12-22 — Tier 7: the six branches, and a load-stall bug
 
 **Added** `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU`: B-type decode, a new `Comparator.sv`, a

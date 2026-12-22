@@ -1,9 +1,9 @@
 # Roadmap
 
-## Phase A — complete RV32I
+## Phase A — complete RV32I ✅
 
-36 of 37 base-integer instructions are done: every ALU instruction, both U-type, all loads and
-stores, `JAL`, and all six branches. Tiers 1–7 are complete. Only `JALR` is left.
+**Done.** All 37 targeted base-integer instructions are implemented: every ALU instruction, both
+U-type, all loads and stores, both jumps, and all six branches.
 
 | Tier | Difficulty | Instructions | What's new |
 |---|---|---|---|
@@ -15,7 +15,7 @@ stores, `JAL`, and all six branches. Tiers 1–7 are complete. Only `JALR` is le
 | 6a | ~~Medium~~ | ~~`SB` `SH` `SW`~~ | ✅ **datapath done** — S-type immediate, `mem_wdata` driven from `rs2` (which bypasses the ALU, which is why operand B is free for the offset), and a clocked byte-enabled write port in `DRAM` with alignment guards that suppress the write. |
 | ~~6b~~ | ~~Medium–Hard~~ | *(no new instructions)* | ✅ **done** — `OPCODE_STORE` arms in both hazard units, plus **MEM→MEM store-data forwarding**: a store needs its data in MEM, one stage later than an ALU op needs operands, so `lw`/`sw` back-to-back forwards WB→MEM with zero bubbles rather than stalling. Chosen over the simpler stall because that pattern is ubiquitous in compiled code and the slack is a real property of the pipeline. The MEM mux is downstream of the EX one, so it silently corrects the EX forward for load producers with no suppression logic. Also gated `Stall_Control`'s suppression terms on per-stage write-enables — a store's `imm[4:0]` masquerading as `rd` could cancel a needed stall, and **B-type has the same defect**, so Tier 7 inherits the fix. |
 | ~~7~~ | ~~**Hard**~~ | ~~`BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU`~~ | ✅ **done** — new `Comparator.sv` fed by the existing post-forwarding operand muxes, a dedicated `PC + offset` adder in EX, and a `Flush_Control` that redirects only when the branch is taken. Both hazard units treat a branch like an R-type. Also fixed a missing load arm in `Stall_Control`: a load never stalled for its own base register. |
-| 8 | Hard | `JALR` | Register-based target, flush, and `rd = PC+4`. Reads `rs1` in EX, so it needs arms in both hazard units; the target's bit 0 must be cleared. |
+| ~~8~~ | ~~Hard~~ | ~~`JALR`~~ | ✅ **done** — reuses `JAL`'s path with `rs1 + I-imm` as the target and bit 0 cleared in EX. Shares the I-type arms in both hazard units. |
 
 **Deliberately deferred:** `FENCE`, `ECALL`, `EBREAK` and the whole privileged
 architecture (CSRs, `mstatus`/`mtvec`/`mepc`/`mcause`, trap entry, `MRET`, precise
@@ -33,7 +33,7 @@ real compiled C.
 | ~~Tier 6a (store datapath)~~ | ✅ done |
 | ~~Tier 6b (store hazards)~~ | ✅ done |
 | ~~Tier 7 (branches)~~ | ✅ done |
-| Tier 8 (`JALR`) | **all that remains of Phase A** |
+| ~~Tier 8 (`JALR`)~~ | ✅ done |
 
 ---
 
@@ -75,7 +75,7 @@ Credible figures need real benchmark traces.
 Independent of instruction work, and arguably higher-value than any single feature:
 
 - [x] ~~Cover hazard behaviour with an automated regression, not just the R-type ALU test.~~
-      Done in testbench phases 4–6.
+      Done in testbench phases 4–7.
 - [ ] Investigate running the official **`riscv-tests` / `riscv-arch-test`** compliance
       suite. "Passes the official RV32I compliance suite" is a far stronger claim than
       "passes my own tests."

@@ -71,7 +71,7 @@ module FWD_Control (
 
       end
 
-      OPCODE_OPIMM: begin // Register Immediate 
+      OPCODE_OPIMM, OPCODE_JALR: begin // Register Immediate 
         if (src1_uses_ex && EX_MEM_RegWrite_en) fa_mux_op = EX_RESULT_SELECT;
         else if (src1_uses_mem && MEM_WB_RegWrite_en) fa_mux_op = WB_RESULT_SELECT;
         else fa_mux_op = ORIGINAL_SELECT;

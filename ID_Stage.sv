@@ -239,6 +239,15 @@ module ID_Stage (
         operand_b_select = J_IMMD;
       end
 
+      OPCODE_JALR: begin
+        pc_mux_inter = ALU_RESULT;
+        writeback_mux = READ_PC4;
+
+        alu_operator = ALU_ADD;
+        operand_a_select = REG_A;
+        operand_b_select = I_IMMD;
+      end
+
       OPCODE_AUIPC: begin
         U_IMM = {valid_instr_to_decode[31:12], {12{1'b0}}};
         writeback_mux = READ_ALU_RESULT;

@@ -52,9 +52,9 @@ flowchart LR
 |---|---|---|
 | **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → PC mux) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch` and `Instr_Mem`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
 | **`ID_Stage.sv`** | The instruction decoder: maps opcode/`funct3`/`funct7` to an ALU operation, operand-select muxes, write-back mux, and LSU control. Generates immediates, reads the register file, and holds the **ID/EX pipeline buffer**. Instantiates `Register_File` and `Stall_Control`. | The largest and most-edited file. **Adding a new instruction almost always means adding a case here.** |
-| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), selects the PC redirect target (the ALU result for `JAL`, a dedicated `PC + offset` adder for branches), and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
+| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), selects the PC redirect target (the ALU result with bit 0 cleared for `JAL`/`JALR`, a dedicated `PC + offset` adder for branches), and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
 | **`Mem_Stage.sv`** | The Load/Store Unit. Gates memory access on `lsu_en & alu_valid & mem_gnt`, selects/extends loaded data, and holds the **MEM/WB pipeline buffer**. | Where load sizing and sign/zero-extension live. It is the **only** place signedness is decided: `DRAM` returns sub-words right-aligned with zeros above, and this stage sign-extends `LB`/`LH` while passing `LBU`/`LHU` through unchanged. Also enforces alignment. |
-| **`WB_Stage.sv`** | Pure combinational mux choosing what gets written to the register file: ALU result, memory result, an immediate (`LUI`), or `PC+4` (`JAL`). Drives `writeback_data` and its valid bit. | The single point where a result becomes architectural state. Its output is also the MEM/WB forwarding source. |
+| **`WB_Stage.sv`** | Pure combinational mux choosing what gets written to the register file: ALU result, memory result, an immediate (`LUI`), or `PC+4` (`JAL`, `JALR`). Drives `writeback_data` and its valid bit. | The single point where a result becomes architectural state. Its output is also the MEM/WB forwarding source. |
 
 ### Hazard control
 
@@ -62,7 +62,7 @@ flowchart LR
 |---|---|---|
 | **`FWD_Control.sv`** | Compares the source registers of the instruction in EX against the destination registers in EX/MEM and MEM/WB. Emits `FA`/`FB` mux select codes. EX/MEM is checked first so the **newest** value wins. | Eliminates most RAW data hazards without stalling. Purely combinational. |
 | **`Stall_Control.sv`** | Raises `stall_op` for (1) **load-use** hazards — a load in EX whose destination is a source of the instruction in ID; (2) **write-back** hazards — a distance-3 read/write conflict, suppressed when a newer forwardable copy exists in EX/MEM. | Covers the two cases forwarding *cannot* fix. Lives inside `ID_Stage`. |
-| **`Flush_Control.sv`** | Asserts `flush_en` when a control-flow change resolves in EX: a `JAL` with a valid ALU result, or a branch the comparator reports as valid **and** taken. | Squashes the 2 wrong-path instructions in IF and ID. A not-taken branch flushes nothing. Instantiated inside `EX_Stage`. |
+| **`Flush_Control.sv`** | Asserts `flush_en` when a control-flow change resolves in EX: a `JAL` or `JALR` with a valid ALU result, or a branch the comparator reports as valid **and** taken. | Squashes the 2 wrong-path instructions in IF and ID. A not-taken branch flushes nothing. Instantiated inside `EX_Stage`. |
 
 ### Functional units
 
@@ -235,11 +235,12 @@ disappears — no forwarding path reaches either operand, so both are checked.
 
 - **Loads** read only `rs1`, in EX, so they share the `OPCODE_OPIMM` arm. Without it, `lw`
   feeding the next `lw`'s base (`p = p->next`) uses the first load's address.
+- **`JALR`** also reads only `rs1`, in EX, and shares the same arm. `JAL` reads no registers.
 - **Branches** read both registers in EX, so they need exactly the R-type stalls and forwards.
 
 ### 5.3 Flush
 
-`JAL` and branches resolve in EX. By then, two instructions from the fall-through path have
+Jumps and branches resolve in EX. By then, two instructions from the fall-through path have
 already been fetched into IF and ID. `Flush_Control` asserts `flush_en`, which:
 
 - forces `Next_PC` to the target selected in `EX_Stage`,
@@ -250,7 +251,7 @@ The two kinds of redirect carry different conditions:
 
 | `pc_mux` | target | flush when |
 |---|---|---|
-| `ALU_RESULT` (`JAL`) | ALU: `PC + J_IMM` | `alu_valid` — always taken |
+| `ALU_RESULT` (`JAL`, `JALR`) | ALU: `PC + J_IMM` or `rs1 + I_IMM`, bit 0 cleared | `alu_valid` — always taken |
 | `BRANCH_RESULT` | adder: `PC + B_IMM` | comparator `valid && result` — only if taken |
 
 `pc_mux` is set in ID and only says what kind of instruction it is. For a branch the decision
@@ -264,7 +265,8 @@ improve (see [ROADMAP.md](ROADMAP.md)).
 
 ## 6. Known limitations
 
-- **`JALR` is not implemented**, so there are no register-indirect jumps or function returns.
+- **A jump or branch target that is not 4-byte aligned** fetches a misaligned word instead of
+  raising an exception.
 - **No branch prediction.** Every jump and taken branch costs 2 cycles.
 - **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
   → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a

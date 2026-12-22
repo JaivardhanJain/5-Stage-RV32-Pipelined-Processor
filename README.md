@@ -12,11 +12,12 @@ dynamic branch prediction.
 
 ## Current status
 
-**36 of 37 RV32I instructions implemented** (not counting the deferred `FENCE`, `ECALL` and
-`EBREAK`). Every ALU instruction, load, store and branch in the base ISA is complete, datapath
-and hazard handling alike. Verified in simulation by a 105-check self-checking testbench.
+**All 37 RV32I computational, memory and control-flow instructions are implemented**, datapath
+and hazard handling alike. `FENCE`, `ECALL` and `EBREAK` are deliberately deferred. Verified in
+simulation by a 147-check self-checking testbench. The official RISC-V compliance suite has not
+been run yet.
 
-Only `JALR` remains. See [ROADMAP.md](docs/ROADMAP.md).
+Next is the M extension or branch prediction. See [ROADMAP.md](docs/ROADMAP.md).
 
 | Group | Instructions | Status |
 |---|---|---|
@@ -25,10 +26,10 @@ Only `JALR` remains. See [ROADMAP.md](docs/ROADMAP.md).
 | Loads | `LW` `LB` `LH` `LBU` `LHU` | ✅ complete, verified |
 | Stores | `SB` `SH` `SW` | ✅ complete, verified |
 | Branches | `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU` | ✅ complete, verified |
-| Jumps | `JAL` | 🟡 1 of 2 |
+| Jumps | `JAL` `JALR` | ✅ complete, verified |
 | Upper-immediate | `LUI` `AUIPC` | ✅ complete, verified |
 
-Hazard handling is complete and verified for the implemented subset:
+Hazard handling covers every implemented instruction:
 
 - **Data forwarding** — EX/MEM and MEM/WB bypass into the EX stage, with EX/MEM priority
 - **MEM→MEM store-data forwarding** — a store needs its data in MEM, one stage later than an
