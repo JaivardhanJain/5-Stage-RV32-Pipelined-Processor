@@ -42,6 +42,10 @@ module ID_Stage (
   output logic [31:0] alu_operand_a_ex_op,    // First operand to ALU
   output logic [31:0] alu_operand_b_ex_op,    // Second operand to ALU
 
+  // Outputs to Comparator 
+  output logic comparator_en_op,
+  output comparator_func_code comparator_func_op, //Selects the Comparator operation to perform
+
   // Pass through to Writeback
   output logic [4:0] write_reg_addr_op,
   output write_back_mux_selector wb_mux_op,
@@ -50,7 +54,7 @@ module ID_Stage (
 
   // Outputs to LSU
   output logic en_lsu_op,
-  output load_store_func_code lsu_operator_op,          // which type of load or stre instruction to execute 
+  output load_store_func_code lsu_operator_op,          // which type of load or stre instruction to execute
 
   // Outputs to MEM
   output logic [31:0] mem_wdata_op,
@@ -107,6 +111,9 @@ module ID_Stage (
 
   // S-Type Immediate
   logic [11:0] S_IMM;
+
+  //B-Type Immediate
+  logic [12:0] B_IMM;
 
   // Mux to select values for operand 2 or source reg 1. 
   operand_a_mux operand_a_select;
@@ -270,6 +277,22 @@ module ID_Stage (
           //3'b011: lsu_operator = SD; // Store Double Word (only in RV64)
           default lsu_operator = SW;
         endcase
+      end
+
+      OPCODE_BRANCH: begin
+        comparator_en = 1'b1;
+
+        B_IMM = {valid_instr_to_decode[31], valid_instr_to_decode[7], valid_instr_to_decode[30:25], valid_instr_to_decode[11:8], 1'b0};
+
+        operand_a_select = REG_A;
+        operand_b_select = REG_B;
+
+        //change the function of the comparator according to funct3
+        comparator_func = comparator_func_code'(valid_instr_to_decode[14:12]); //' mneans cast because comparator_func expects a comparator_func_code type
+
+        pc_branch_offset = $signed(B_IMM);
+
+        pc_mux_inter = BRANCH_RESULT;
 
       end
 
@@ -283,6 +306,8 @@ module ID_Stage (
 
   // Determine whether or not to enable the ALU
   assign alu_en = (alu_operator == ALU_NOP) ? 1'b0 : 1'b1;
+
+  
 
   // Assign a and b operands to ALU 
   always @(*) begin
@@ -308,7 +333,7 @@ module ID_Stage (
     endcase
   end
 
-  //Task 4 - what should happen to these registers on flush?
+  //Flush functionality
 
   // ID_EX Pipeline Buffer
   always_ff @(posedge clock) begin
@@ -316,6 +341,8 @@ module ID_Stage (
       // Instructions to send to EX Stage
       alu_en_op <= 0;
       alu_operator_op <= ALU_NOP;
+      comparator_en_op <= 0;
+      comparator_func_op <= COMP_BEQ;
       alu_operand_a_ex_op <= 0;
       alu_operand_b_ex_op <= 0;
 
@@ -341,6 +368,8 @@ module ID_Stage (
       // Instructions to send to EX Stage
       alu_en_op <= alu_en;
       alu_operator_op <= alu_operator;
+      comparator_en_op <= comparator_en;
+      comparator_func_op <= comparator_func;
       alu_operand_a_ex_op <= alu_operand_a_ex;
       alu_operand_b_ex_op <= alu_operand_b_ex;
 

@@ -35,7 +35,7 @@ iverilog -g2012 -I include -s Core_tb -o core_tb \
   ./include/core_pkg.sv ./testbench/core_tb.sv \
   Core.sv Fetch.sv Instr_Mem.sv IF_Stage.sv ID_Stage.sv Stall_Control.sv \
   ALU.sv EX_Stage.sv FWD_Control.sv DRAM.sv DFlipFlop.sv Register_File.sv \
-  Mem_Stage.sv WB_Stage.sv Flush_Control.sv
+  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv
 vvp core_tb
 ```
 

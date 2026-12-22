@@ -7,6 +7,119 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-22 — Tier 7: the six branches, and a load-stall bug
+
+**Added** `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU`: B-type decode, a new `Comparator.sv`, a
+branch-target adder in EX, a conditional `Flush_Control`, and branch support in both hazard
+units. **Fixed** a missing `OPCODE_LOAD` arm in `Stall_Control` that predates this tier.
+**36 of 37 RV32I instructions, 105 checks passing.** Only `JALR` remains (not counting the
+deferred `FENCE`/`ECALL`/`EBREAK`).
+
+### The organising fact: a branch needs two answers, and there is one ALU
+
+A branch must compare `rs1` with `rs2` *and* compute `PC + offset`. `JAL` only needs the
+target, so it uses the ALU. For a branch, the registers keep the ordinary operand ports and
+the **target** gets its own adder, fed by `pc_branch_offset`, which was already plumbed from
+ID to EX and unused.
+
+This is the opposite of how the store was resolved. There the ALU took the address, so `rs2`
+needed a private channel and its own forwarding codes. Here both registers stay on operands A
+and B, so the comparator reads the outputs of the **existing** forwarding muxes and no new
+mux, forwarding code or select line was needed.
+
+### Decisions
+
+- **The immediate has no `operand_b_mux` code.** Operand B carries `rs2`. The offset has only
+  one possible source, so there is nothing to select.
+- **`comparator_func` is a cast of `funct3`.** The enum values were chosen to equal the B-type
+  `funct3` encodings. The two reserved encodings (010, 011) hit the comparator's `default`,
+  which reports not-taken and not-valid, so they behave as NOPs.
+- **The enable is applied inside `Comparator`,** not by its consumers. The default function is
+  `COMP_BEQ`, and non-branch operands are often equal (or high-Z), so an ungated result would
+  be spurious. This is the same lesson as 5c: state the condition once.
+- **`next_PC_addr_valid_op` means "the address is usable", not "taken".** The taken decision
+  lives only in `Flush_Control`.
+- **`Flush_Control` needs the condition, not just the instruction type.** `pc_mux ==
+  BRANCH_RESULT` says "this is a branch" and is decided in ID, before anything is compared.
+  ORing it in alone would make every branch an unconditional jump. ORing it in *under*
+  `alu_valid` would mean no branch ever flushes, because a branch leaves the ALU at `ALU_NOP`.
+  Each kind of redirect therefore carries its own condition.
+- **Branches stall and forward exactly like R-type.** Both operands are consumed in EX, so
+  there is no asymmetry like the store's. `FWD_Control` shares one arm:
+  `OPCODE_OP, OPCODE_BRANCH`.
+- **`IF_Stage` needed no change.** `flush_en` already redirects to `next_PC_addr_op`, and a
+  not-taken branch falls through its `default` to `PC + 4`.
+
+### The bug that was already there: loads never stalled
+
+`Stall_Control` had no `OPCODE_LOAD` arm, so loads took the `default` and never waited for
+their base register. It was noticed while reading the file for 7.6 and confirmed with a test:
+
+| producer of the base | distance 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| `addi` | ok | ok | **wrong** | ok |
+| `lw` | **wrong** | ok | **wrong** | ok |
+
+`lw` at distance 1 is pointer chasing (`p = p->next`): the second load used the first one's
+*address* as its base. At distance 3 the load read the register file in the cycle it was being
+written. A load reads only `rs1`, in EX, so it needs exactly the I-type stalls, and the fix was
+the label `OPCODE_OPIMM, OPCODE_LOAD`. The first five test phases never placed a load that
+close to its base's producer. `JALR` also reads `rs1` in EX and will need the same treatment.
+
+### Bugs, in the order they happened
+
+1. **Incomplete branch arm.** The first version built `B_IMM` but never assigned
+   `pc_branch_offset` or `pc_mux_inter`, and its `funct3` case was empty.
+2. **Type name used as a signal:** `comparator_func_code_op <= comparator_func_code`. The
+   signal is `comparator_func`; the `_code` name is the typedef.
+3. **ID/EX assignments missing** from the normal (non-flush) path, which would have held
+   `comparator_en` at 0 forever.
+4. **`BGE` written as `>`.** It must be taken on equality. `BGEU` was correct.
+5. **Decorative enable.** `comparator_en_ip` was declared and unused, so `valid` was high for
+   ordinary instructions. Gating on it fixed both.
+6. **Undeclared signals on the comparator instance,** including separate operand signals that
+   would have needed a second pair of forwarding muxes. It now takes `alu_operand_a`/`_b`.
+7. **New `Flush_Control` ports left unconnected.** They floated, `flush_en` became `x` on a
+   branch, and `if (x)` is false, so no branch would have been taken. iverilog reported
+   nothing and the suite still passed, because no test contained a branch.
+8. **Precedence:** `A || B && ~reset` guards only `B`. Fixed with parentheses.
+9. **Stall code pasted into `FWD_Control`.** The two units answer different questions: "must
+   we wait?" and "where is the newest value?"
+
+### Verification: phase 6
+
+Phases 1–5 share one program that nearly fills instruction memory, and need disjoint registers
+because the `#` delays do not gate execution. Phase 6 instead **resets the core and loads a
+small program per case**, so neither constraint applies.
+
+A branch test must prove an instruction did *not* execute. Each branch is followed by two
+poison `addi`s and a target, each writing its own register: `4` means only the target ran
+(taken), `7` means everything ran (not taken).
+
+The 52 checks cover all six branches on equal operands and on -1 vs 1; an operand produced 1–3
+instructions earlier by `addi` or `lw`, on either source, taken and not taken; load bases at
+the same distances; a backward-branch loop; a flushed `sw` and `jal`; and a branch's immediate
+bits posing as `rd` in EX and in MEM.
+
+**Negative control:** 15 bugs were injected one at a time into copies of the design. Phase 6
+caught all 15. Phases 1–5 caught one (the ungated MEM-stage stall suppression). A zero-extended
+branch offset is caught by exactly one check, the backward loop.
+
+Two traps hit while writing it: `dist` is a reserved SystemVerilog keyword, and `32'h99?` parses
+as part of the number because `?` is a legal digit. An earlier scratch bench also changed
+`reset` on a clock edge and lost an instruction, so phase 6 only changes it on a negedge.
+
+### Known-unfixed
+
+- `IF_Stage`'s `unique case` has no explicit `BRANCH_RESULT` arm. It is functionally correct
+  through `default`, and iverilog ignores `unique`.
+- `B_IMM`, like the other immediates, is only assigned in its own decode arm, so it infers a
+  latch. For the synthesis cleanup.
+- No branch prediction: every taken branch costs 2 cycles. Record a baseline CPI before
+  adding a predictor.
+
+---
+
 ## 2026-12-20 — Tier 6b: store hazard handling, and MEM→MEM forwarding
 
 **Added** an `OPCODE_STORE` arm to both hazard units, a second store-data forwarding path

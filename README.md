@@ -12,13 +12,11 @@ dynamic branch prediction.
 
 ## Current status
 
-**30 of ~37 RV32I instructions implemented.** Every ALU instruction in the base ISA is
-complete — both register-register and register-immediate forms — as are the full load and
-store families, datapath and hazard handling alike. Verified in simulation by a 53-check
-self-checking testbench.
+**36 of 37 RV32I instructions implemented** (not counting the deferred `FENCE`, `ECALL` and
+`EBREAK`). Every ALU instruction, load, store and branch in the base ISA is complete, datapath
+and hazard handling alike. Verified in simulation by a 105-check self-checking testbench.
 
-What remains is control flow: the six branches (which need a comparator that does not yet
-exist) and `JALR`. See [ROADMAP.md](docs/ROADMAP.md).
+Only `JALR` remains. See [ROADMAP.md](docs/ROADMAP.md).
 
 | Group | Instructions | Status |
 |---|---|---|
@@ -26,7 +24,7 @@ exist) and `JALR`. See [ROADMAP.md](docs/ROADMAP.md).
 | I-type ALU | `ADDI` `SLTI` `SLTIU` `XORI` `ORI` `ANDI` `SLLI` `SRLI` `SRAI` | ✅ complete, verified |
 | Loads | `LW` `LB` `LH` `LBU` `LHU` | ✅ complete, verified |
 | Stores | `SB` `SH` `SW` | ✅ complete, verified |
-| Branches | — | ⬜ not started |
+| Branches | `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU` | ✅ complete, verified |
 | Jumps | `JAL` | 🟡 1 of 2 |
 | Upper-immediate | `LUI` `AUIPC` | ✅ complete, verified |
 
@@ -43,9 +41,10 @@ Hazard handling is complete and verified for the implemented subset:
   MEM→MEM path above
 - **Write-back stall** — resolves the read/write conflict in the non-write-through register
   file. Its suppression terms are gated on each stage's write-enable, so an instruction
-  carrying a bogus `rd` field (stores, and branches once they exist, put `imm` bits there)
+  carrying a bogus `rd` field (stores and branches put `imm` bits there)
   cannot cancel a stall by pretending it will write
-- **Flush** — squashes 2 wrong-path instructions when a jump resolves in EX
+- **Flush** — squashes 2 wrong-path instructions when a jump, or a branch that is actually
+  taken, resolves in EX. A not-taken branch costs nothing
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what's left and in what order.
 
@@ -63,7 +62,7 @@ iverilog -g2012 -I include -s Core_tb -o core_tb \
   ./include/core_pkg.sv ./testbench/core_tb.sv \
   Core.sv Fetch.sv Instr_Mem.sv IF_Stage.sv ID_Stage.sv Stall_Control.sv \
   ALU.sv EX_Stage.sv FWD_Control.sv DRAM.sv DFlipFlop.sv Register_File.sv \
-  Mem_Stage.sv WB_Stage.sv Flush_Control.sv
+  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv
 vvp core_tb
 ```
 
@@ -94,6 +93,7 @@ gtkwave Core_Simulation.vcd
 ├── IF_Stage.sv             fetch stage + next-PC mux + IF/ID buffer
 ├── ID_Stage.sv             decode stage + register file + ID/EX buffer
 ├── EX_Stage.sv             execute stage + forwarding muxes + EX/MEM buffer
+├── Comparator.sv           branch comparison unit (instantiated in EX)
 ├── Mem_Stage.sv            memory stage (LSU) + MEM/WB buffer
 ├── WB_Stage.sv             write-back result mux
 ├── ...                     supporting units (see docs/ARCHITECTURE.md)

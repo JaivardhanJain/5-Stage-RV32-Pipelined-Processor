@@ -25,6 +25,10 @@ module EX_Stage (
   input logic [31:0] alu_operand_a_ip,
   input logic [31:0] alu_operand_b_ip, 
 
+  // Inputs from Decode for Comparator (via the ID/EX buffer)
+  input logic comparator_en_ip,                     // only a branch enables the comparator
+  input comparator_func_code comparator_func_ip,    // which comparison; == B-type funct3
+
   // Operand Selector from Forward Controller
   input forward_mux_code fa_mux_ip,
   input forward_mux_code fb_mux_ip,
@@ -75,6 +79,11 @@ module EX_Stage (
   logic [31:0] alu_result;
   logic alu_valid;
 
+  // Comparator results. Local, not ports: Flush_Control is instantiated in this
+  // module, so the branch decision never has to leave the EX stage.
+  logic comparator_res;
+  logic comparator_res_valid;
+
   logic [31:0] mem_wdata;
 
   // For JAL Instruction to give new PC Address
@@ -86,6 +95,10 @@ module EX_Stage (
       ALU_RESULT: begin
         next_PC_addr_valid_op = alu_valid;
         next_PC_addr_op = alu_result;
+      end
+      BRANCH_RESULT: begin
+        next_PC_addr_valid_op = comparator_res_valid;
+        next_PC_addr_op = ex_pc_addr_pt_ip + pc_branch_offset_ip;
       end
       default begin
         next_PC_addr_valid_op = 0;
@@ -145,6 +158,8 @@ module EX_Stage (
   Flush_Control U_FLUSH (
     .reset(reset),
     .alu_valid(alu_valid),
+    .comparator_valid(comparator_res_valid),
+    .branch_res(comparator_res),
     .pc_mux_ip(pc_mux_ip),
 
     .flush_en(flush_en_op)
@@ -162,6 +177,22 @@ module EX_Stage (
     // Outputs to LSU, MEM, and Fetch
     .alu_result_op(alu_result),
     .alu_valid_op(alu_valid)
+  );
+
+  Comparator BranchComparator (
+    // Inputs from decode
+    .comparator_en_ip(comparator_en_ip),
+    .comparator_func_ip(comparator_func_ip),
+
+    // The SAME post-forwarding muxes the ALU is fed. A branch's decode arm sets
+    // REG_A/REG_B precisely so rs1 and rs2 ride the existing operand ports, so
+    // no second pair of forwarding muxes is needed here.
+    .comparator_operand_a_ip(alu_operand_a),      // forwarded rs1
+    .comparator_operand_b_ip(alu_operand_b),      // forwarded rs2
+
+    // Outputs to Flush Control (step 7.5)
+    .comparator_result_op(comparator_res),        // 1 = branch taken
+    .comparator_result_valid_op(comparator_res_valid)
   );
 
 endmodule

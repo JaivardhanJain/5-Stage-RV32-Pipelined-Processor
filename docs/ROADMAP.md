@@ -2,10 +2,8 @@
 
 ## Phase A — complete RV32I
 
-30 of ~37 base-integer instructions are done — every ALU instruction in the base ISA, both
-U-type, and the full load and store families. The remaining 7 are grouped below by how much
-new machinery each requires. Tiers 1–6 are complete; what is left is **control flow** and
-the comparator that does not yet exist.
+36 of 37 base-integer instructions are done: every ALU instruction, both U-type, all loads and
+stores, `JAL`, and all six branches. Tiers 1–7 are complete. Only `JALR` is left.
 
 | Tier | Difficulty | Instructions | What's new |
 |---|---|---|---|
@@ -16,8 +14,8 @@ the comparator that does not yet exist.
 | ~~5~~ | ~~Medium~~ | ~~`LB` `LH` `LBU` `LHU`~~ | ✅ **done** — `DRAM` returns the sub-word right-aligned with zeros above, `Mem_Stage` is the only place signedness is decided. Memory was flipped to **little-endian** first, since byte selection depends on it. |
 | 6a | ~~Medium~~ | ~~`SB` `SH` `SW`~~ | ✅ **datapath done** — S-type immediate, `mem_wdata` driven from `rs2` (which bypasses the ALU, which is why operand B is free for the offset), and a clocked byte-enabled write port in `DRAM` with alignment guards that suppress the write. |
 | ~~6b~~ | ~~Medium–Hard~~ | *(no new instructions)* | ✅ **done** — `OPCODE_STORE` arms in both hazard units, plus **MEM→MEM store-data forwarding**: a store needs its data in MEM, one stage later than an ALU op needs operands, so `lw`/`sw` back-to-back forwards WB→MEM with zero bubbles rather than stalling. Chosen over the simpler stall because that pattern is ubiquitous in compiled code and the slack is a real property of the pipeline. The MEM mux is downstream of the EX one, so it silently corrects the EX forward for load producers with no suppression logic. Also gated `Stall_Control`'s suppression terms on per-stage write-enables — a store's `imm[4:0]` masquerading as `rd` could cancel a needed stall, and **B-type has the same defect**, so Tier 7 inherits the fix. |
-| 7 | **Hard** | `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU` | Needs a comparator unit and a **generalized `Flush_Control`** — currently it only fires on `pc_mux == ALU_RESULT` for `JAL`. The first branch is the single hardest instruction in Phase A. |
-| 8 | Hard | `JALR` | Register-based target, flush, and `rd = PC+4`. |
+| ~~7~~ | ~~**Hard**~~ | ~~`BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU`~~ | ✅ **done** — new `Comparator.sv` fed by the existing post-forwarding operand muxes, a dedicated `PC + offset` adder in EX, and a `Flush_Control` that redirects only when the branch is taken. Both hazard units treat a branch like an R-type. Also fixed a missing load arm in `Stall_Control`: a load never stalled for its own base register. |
+| 8 | Hard | `JALR` | Register-based target, flush, and `rd = PC+4`. Reads `rs1` in EX, so it needs arms in both hazard units; the target's bit 0 must be cleared. |
 
 **Deliberately deferred:** `FENCE`, `ECALL`, `EBREAK` and the whole privileged
 architecture (CSRs, `mstatus`/`mtvec`/`mepc`/`mcause`, trap entry, `MRET`, precise
@@ -34,10 +32,8 @@ real compiled C.
 | ~~Tier 5~~ | ✅ done |
 | ~~Tier 6a (store datapath)~~ | ✅ done |
 | ~~Tier 6b (store hazards)~~ | ✅ done |
-| Tiers 7–8 (control flow) | ~3.5 h |
-| **Phase A remaining** | **~3.5 h focused; budget ~6 h** |
-
-Tier 7 is the cliff — the first branch changes shared infrastructure, so budget generously.
+| ~~Tier 7 (branches)~~ | ✅ done |
+| Tier 8 (`JALR`) | **all that remains of Phase A** |
 
 ---
 
@@ -54,7 +50,8 @@ whole pipeline around it, or build it as a properly handshaked multi-cycle unit.
 
 ## Phase C — dynamic branch prediction
 
-Depends on Phase A Tier 7 (branches must exist first).
+Phase A Tier 7 (branches) is done, so this is unblocked. **Record the no-predictor CPI first**:
+every taken branch currently costs a flat 2 cycles, and that is the baseline to beat.
 
 1. **Bimodal (2-bit saturating counter) predictor + BTB.** The hard part is not the counter
    table — it's the plumbing: predicting in IF, detecting misprediction in EX, and
@@ -77,9 +74,8 @@ Credible figures need real benchmark traces.
 
 Independent of instruction work, and arguably higher-value than any single feature:
 
-- [ ] Convert the saved forwarding/hazard test program into a **second self-checking
-      testbench** so hazard behaviour is covered by an automated regression, not just the
-      R-type ALU test.
+- [x] ~~Cover hazard behaviour with an automated regression, not just the R-type ALU test.~~
+      Done in testbench phases 4–6.
 - [ ] Investigate running the official **`riscv-tests` / `riscv-arch-test`** compliance
       suite. "Passes the official RV32I compliance suite" is a far stronger claim than
       "passes my own tests."

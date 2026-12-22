@@ -17,16 +17,16 @@ import CORE_PKG::*;
 module Flush_Control (
   input logic reset,
   input logic alu_valid,
+  input logic comparator_valid,
+  input logic branch_res,
 
   input pc_mux pc_mux_ip,
 
   output logic flush_en
 );
+  wire branch_taken;
 
-  /*
-    Task 4
-    Add code for enabling a flush based on the inputs to this module
-  */
-  assign flush_en = (pc_mux_ip === ALU_RESULT) && alu_valid && ~reset;
+  assign branch_taken = comparator_valid && branch_res;
+  assign flush_en = (((pc_mux_ip === ALU_RESULT) && alu_valid) || ((pc_mux_ip === BRANCH_RESULT) && branch_taken)) && ~reset;
 
 endmodule

@@ -14,7 +14,7 @@ one stage per cycle, with a pipeline buffer (a bank of flip-flops) between each 
 flowchart LR
     IF["<b>IF</b><br/>Instruction Fetch<br/><i>PC, instruction memory</i>"]
     ID["<b>ID</b><br/>Decode<br/><i>decoder, regfile read,<br/>immediate gen</i>"]
-    EX["<b>EX</b><br/>Execute<br/><i>forward muxes, ALU,<br/>jump resolution</i>"]
+    EX["<b>EX</b><br/>Execute<br/><i>forward muxes, ALU,<br/>comparator,<br/>jump/branch resolution</i>"]
     MEM["<b>MEM</b><br/>Memory<br/><i>load/store unit</i>"]
     WB["<b>WB</b><br/>Write Back<br/><i>result mux, regfile write</i>"]
 
@@ -29,7 +29,7 @@ flowchart LR
 - The register file is **written on the rising clock edge and read combinationally**. It is
   **not** write-through — a read in the same cycle as a write returns the *old* value. This
   is the reason the write-back stall exists (§5.2).
-- Jumps resolve in **EX**, so a taken jump must squash the 2 instructions already fetched
+- Jumps and branches resolve in **EX**, so a taken one must squash the 2 instructions already fetched
   behind it (§5.3).
 - Both memories are byte-addressed and store instruction/data words **little-endian**,
   matching the RISC-V default: `RAM[n]` holds bits `[7:0]`, `RAM[n+3]` holds bits `[31:24]`.
@@ -52,7 +52,7 @@ flowchart LR
 |---|---|---|
 | **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → PC mux) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch` and `Instr_Mem`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
 | **`ID_Stage.sv`** | The instruction decoder: maps opcode/`funct3`/`funct7` to an ALU operation, operand-select muxes, write-back mux, and LSU control. Generates immediates, reads the register file, and holds the **ID/EX pipeline buffer**. Instantiates `Register_File` and `Stall_Control`. | The largest and most-edited file. **Adding a new instruction almost always means adding a case here.** |
-| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), computes the jump target for the PC redirect, and holds the **EX/MEM pipeline buffer**. Instantiates `ALU` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
+| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), selects the PC redirect target (the ALU result for `JAL`, a dedicated `PC + offset` adder for branches), and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
 | **`Mem_Stage.sv`** | The Load/Store Unit. Gates memory access on `lsu_en & alu_valid & mem_gnt`, selects/extends loaded data, and holds the **MEM/WB pipeline buffer**. | Where load sizing and sign/zero-extension live. It is the **only** place signedness is decided: `DRAM` returns sub-words right-aligned with zeros above, and this stage sign-extends `LB`/`LH` while passing `LBU`/`LHU` through unchanged. Also enforces alignment. |
 | **`WB_Stage.sv`** | Pure combinational mux choosing what gets written to the register file: ALU result, memory result, an immediate (`LUI`), or `PC+4` (`JAL`). Drives `writeback_data` and its valid bit. | The single point where a result becomes architectural state. Its output is also the MEM/WB forwarding source. |
 
@@ -62,13 +62,14 @@ flowchart LR
 |---|---|---|
 | **`FWD_Control.sv`** | Compares the source registers of the instruction in EX against the destination registers in EX/MEM and MEM/WB. Emits `FA`/`FB` mux select codes. EX/MEM is checked first so the **newest** value wins. | Eliminates most RAW data hazards without stalling. Purely combinational. |
 | **`Stall_Control.sv`** | Raises `stall_op` for (1) **load-use** hazards — a load in EX whose destination is a source of the instruction in ID; (2) **write-back** hazards — a distance-3 read/write conflict, suppressed when a newer forwardable copy exists in EX/MEM. | Covers the two cases forwarding *cannot* fix. Lives inside `ID_Stage`. |
-| **`Flush_Control.sv`** | Asserts `flush_en` when the PC mux selects `ALU_RESULT` and the ALU result is valid — i.e. a jump has resolved in EX. | Squashes the 2 wrong-path instructions in IF and ID. Currently handles `JAL` only; **branches will require generalizing this.** |
+| **`Flush_Control.sv`** | Asserts `flush_en` when a control-flow change resolves in EX: a `JAL` with a valid ALU result, or a branch the comparator reports as valid **and** taken. | Squashes the 2 wrong-path instructions in IF and ID. A not-taken branch flushes nothing. Instantiated inside `EX_Stage`. |
 
 ### Functional units
 
 | File | What it does | Why it's needed |
 |---|---|---|
 | **`ALU.sv`** | Combinational arithmetic/logic: add, sub, set-less-than (signed/unsigned), AND/OR/XOR, and the three shifts. Emits `alu_result` and `alu_valid`. | The compute core. New ALU operations get a `case` arm here. Also computes memory addresses and jump targets. |
+| **`Comparator.sv`** | Combinational branch comparison: six functions selected by `comparator_func_code`, whose values equal B-type `funct3`. Outputs `result` (taken) and `valid`; both are 0 when disabled or for a reserved `funct3`. | Lets a branch compare `rs1` and `rs2` while a separate adder computes its target. Fed by the **post-forwarding** operand muxes. |
 | **`Register_File.sv`** | 32 × 32-bit architectural registers, built from `DFlipFlop` instances with a one-hot write-enable decoder. Two combinational read ports, one clocked write port. `x0` is hardwired to zero (its flip-flop has `enable` tied low). | Architectural state. Note the **single write port** — this is why writeback must stay in-order, one instruction per cycle. |
 | **`DFlipFlop.sv`** | Parameterized `DATA_WIDTH` D flip-flop with synchronous reset and an enable. | Primitive building block for the register file. |
 | **`Fetch.sv`** | The PC register itself, plus the instruction-memory request signals. | Separates "hold the PC" from "decide the next PC" (which `IF_Stage` does). |
@@ -78,7 +79,7 @@ flowchart LR
 | File | What it does | Why it's needed |
 |---|---|---|
 | **`Instr_Mem.sv`** | 1 KB byte-addressed instruction memory, read synchronously, assembled little-endian into a 32-bit word. | Holds the test program. The testbench fills `instr_RAM` through its `write_instr(addr, word)` task. |
-| **`DRAM.sv`** | 1 KB byte-addressed data memory, combinational read, little-endian. Implements all five loads (`LB`/`LBU` share an arm, as do `LH`/`LHU` — same address, same bytes). No write port yet. | Backing store for load/store instructions. Store support and byte-write-enables go here. |
+| **`DRAM.sv`** | 1 KB byte-addressed data memory, combinational read, little-endian. Implements all five loads (`LB`/`LBU` share an arm, as do `LH`/`LHU` — same address, same bytes). Clocked, byte-enabled write port for `SB`/`SH`/`SW`; misaligned stores are suppressed. | Backing store for load/store instructions. |
 
 ### Shared definitions
 
@@ -230,32 +231,45 @@ So `OPCODE_STORE`'s arm in `Stall_Control` is a hybrid: `OPCODE_OPIMM`'s load-us
 (`src1` only) plus `OPCODE_OP`'s write-back test (`src1 || src2`). At distance 3 the asymmetry
 disappears — no forwarding path reaches either operand, so both are checked.
 
+### 5.2b Loads and branches
+
+- **Loads** read only `rs1`, in EX, so they share the `OPCODE_OPIMM` arm. Without it, `lw`
+  feeding the next `lw`'s base (`p = p->next`) uses the first load's address.
+- **Branches** read both registers in EX, so they need exactly the R-type stalls and forwards.
+
 ### 5.3 Flush
 
-`JAL` resolves its target in EX. By then, two instructions from the fall-through path have
+`JAL` and branches resolve in EX. By then, two instructions from the fall-through path have
 already been fetched into IF and ID. `Flush_Control` asserts `flush_en`, which:
 
-- forces `Next_PC` to the ALU-computed jump target in `IF_Stage`,
+- forces `Next_PC` to the target selected in `EX_Stage`,
 - clears the IF/ID buffer, and
 - turns the ID/EX buffer contents into a bubble.
 
-Cost: a flat **2-cycle penalty** per taken jump. This is what a branch predictor will later
-reduce (see [ROADMAP.md](ROADMAP.md)).
+The two kinds of redirect carry different conditions:
+
+| `pc_mux` | target | flush when |
+|---|---|---|
+| `ALU_RESULT` (`JAL`) | ALU: `PC + J_IMM` | `alu_valid` — always taken |
+| `BRANCH_RESULT` | adder: `PC + B_IMM` | comparator `valid && result` — only if taken |
+
+`pc_mux` is set in ID and only says what kind of instruction it is. For a branch the decision
+does not exist until the comparator runs in EX, which is why the second condition is needed.
+
+Cost: a flat **2-cycle penalty** per jump or taken branch, and nothing for a not-taken branch.
+In effect the core statically predicts "not taken". This is what a branch predictor will later
+improve (see [ROADMAP.md](ROADMAP.md)).
 
 ---
 
 ## 6. Known limitations
 
-- **No control flow beyond `JAL`.** The six branches need a comparator unit that does not
-  exist (`comparator_func_code` is declared in the package and nothing drives it) and a
-  generalized `Flush_Control`, which currently fires only on `pc_mux == ALU_RESULT`.
+- **`JALR` is not implemented**, so there are no register-indirect jumps or function returns.
+- **No branch prediction.** Every jump and taken branch costs 2 cycles.
 - **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
   → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a
   bubble on every `lw`/`sw` pair, which is the right trade in simulation; it is worth
   measuring once Vivado is in the loop.
-- **An `x` reaches decode in one window** (t=528 in the current test program), traced to
-  `valid_instr_to_decode` at `ID_Stage.sv:362`. Harmless today because `===` against `x` is
-  false, but it will matter when `===` is stripped for synthesis.
 - **Misaligned accesses are silent** rather than raising a trap, since there are no
   exceptions. A misaligned **load** yields `32'hz` from `Mem_Stage`; a misaligned **store**
   performs no write at all. The asymmetry is deliberate: a check must sit no later than the
@@ -266,9 +280,5 @@ reduce (see [ROADMAP.md](ROADMAP.md)).
   `load_data_op` is unassigned when `data_req_ip` is low; `Mem_Stage`'s outer `case` has no
   `default`, so an unmatched operator silently holds the previous load's value; and that
   block uses blocking assignments inside a clocked process.
-- **`Flush_Control` handles `JAL` only.** It keys off `pc_mux == ALU_RESULT`; conditional
-  branches will need a condition input from a comparator.
-- **No comparator unit exists yet** despite `comparator_func_code` being defined in the
-  package and `comparator_en`/`comparator_func` wires being declared (unused) in `ID_Stage`.
 - **No exception, CSR, or privileged-mode support.** Deliberately out of scope for now.
 - **Memory is a fixed 1-cycle model** — no cache, no miss path, no variable latency.

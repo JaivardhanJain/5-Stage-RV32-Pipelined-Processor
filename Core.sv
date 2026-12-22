@@ -56,6 +56,10 @@ module Core (
 	logic alu_en;																				// enable the ALU
 	logic [31:0] wb_alu_result;													// Pass through signal of ALU result through the Mem Stage
 
+	// Comparator Signals
+	comparator_func_code comparator_func;								// which comparison a branch performs; == B-type funct3
+	logic comparator_en;																// only a branch enables the comparator; the func alone means nothing
+
 	// Forwarded Signal from ID to EX
 	load_store_func_code id_lsu_operator_pt;                                   // Pass thorugh signal of lsu control from (wht is the op)
 	logic id_lsu_en_pt;                                                        // Pass through enable signal (is this a mme op?)
@@ -159,6 +163,8 @@ module Core (
 		.alu_en_op(alu_en),
 		.alu_operand_a_ex_op(alu_operand_a),
 		.alu_operand_b_ex_op(alu_operand_b),
+		.comparator_en_op(comparator_en),
+		.comparator_func_op(comparator_func),
 
 		// Pass through writeback signal
 		.write_reg_addr_op(id_write_addr_reg_op),
@@ -220,6 +226,10 @@ module Core (
 		.alu_operator_ip(alu_operator),
 		.alu_operand_a_ip(alu_operand_a),
 		.alu_operand_b_ip(alu_operand_b),
+
+		// Inputs from Decode for Comparator
+		.comparator_en_ip(comparator_en),
+		.comparator_func_ip(comparator_func),
 
 		// Signals from Forw Controller
 		.fa_mux_ip(FA),

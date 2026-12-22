@@ -129,11 +129,11 @@ package CORE_PKG;
   } operand_a_mux;
 
   typedef enum logic [2:0] {
-    REG_B = 3'b000,
-    I_IMMD = 3'b001,
-    S_IMMD = 3'b010,
-    U_IMMD = 3'b011,
-    J_IMMD = 3'b100,
+    REG_B   = 3'b000,
+    I_IMMD  = 3'b001,
+    S_IMMD  = 3'b010,
+    U_IMMD  = 3'b011,
+    J_IMMD  = 3'b100,
     OPB_NOP = 3'b101
   } operand_b_mux;
 
@@ -161,7 +161,8 @@ package CORE_PKG;
   typedef enum {
     NEXTPC,
     ALU_RESULT,
-    NOP_PC_MUX
+    NOP_PC_MUX,
+    BRANCH_RESULT
   } pc_mux;
 
   // operand_a is left and operand_b is right 

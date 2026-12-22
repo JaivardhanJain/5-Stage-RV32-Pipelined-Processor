@@ -60,7 +60,7 @@ module FWD_Control (
 
     case (id_instr_opcode_ip)
 
-      OPCODE_OP: begin // Register-Register ALU operation
+      OPCODE_OP, OPCODE_BRANCH: begin // Register-Register ALU operation
         if (src1_uses_ex && EX_MEM_RegWrite_en) fa_mux_op = EX_RESULT_SELECT;
         else if (src1_uses_mem && MEM_WB_RegWrite_en) fa_mux_op = WB_RESULT_SELECT;
         else fa_mux_op = ORIGINAL_SELECT;
@@ -92,7 +92,6 @@ module FWD_Control (
         else if (src2_uses_mem && MEM_WB_RegWrite_en) fb_mux_op = MEM_DATA_WB_SELECT;
         else fb_mux_op = ORIGINAL_SELECT;
       end
-
     endcase
 
   end

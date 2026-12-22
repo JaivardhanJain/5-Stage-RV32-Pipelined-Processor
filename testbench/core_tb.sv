@@ -66,6 +66,131 @@ module Core_tb;
 		end
 	endtask
 
+	// ================= Phase 6 helpers (branches) =================
+	// Phases 1-5 share one long program. Instruction memory is nearly full, and
+	// their checks need disjoint registers because the # delays do not gate
+	// execution. Phase 6 instead holds the core in reset, loads a small program,
+	// runs it and checks it -- once per case -- so every case starts clean.
+	localparam NOP = 32'h00000013;             // addi x0, x0, 0
+	localparam [2:0] BEQ = 3'b000, BNE  = 3'b001, BLT  = 3'b100,
+	                 BGE = 3'b101, BLTU = 3'b110, BGEU = 3'b111;
+
+	// Register file as an array, so checks can index it (x0 is not needed).
+	logic [31:0] R [31:0];
+	genvar gi;
+	generate
+		for (gi = 1; gi < 32; gi = gi + 1) begin : reg_probe
+			assign R[gi] = core_proc.InstructionDecode_Module.register_file.RF[gi].RF.data_op;
+		end
+	endgenerate
+
+	function [31:0] enc_addi(input [4:0] rd, input [4:0] rs1, input [11:0] imm);
+		enc_addi = {imm, rs1, 3'b000, rd, 7'h13};
+	endfunction
+	function [31:0] enc_lw(input [4:0] rd, input [4:0] rs1, input [11:0] imm);
+		enc_lw = {imm, rs1, 3'b010, rd, 7'h03};
+	endfunction
+	function [31:0] enc_add(input [4:0] rd, input [4:0] rs1, input [4:0] rs2);
+		enc_add = {7'b0, rs2, rs1, 3'b000, rd, 7'h33};
+	endfunction
+	function [31:0] enc_branch(input [2:0] f3, input [4:0] rs1, input [4:0] rs2, input [12:0] offset);
+		enc_branch = {offset[12], offset[10:5], rs2, rs1, f3, offset[4:1], offset[11], 7'h63};
+	endfunction
+
+	task check_val(input string name, input [31:0] actual, input [31:0] expected);
+		begin
+			if (actual === expected)
+				$display("  PASS  %s = 0x%08h", name, actual);
+			else begin
+				$display("  FAIL  %s = 0x%08h  (expected 0x%08h)", name, actual, expected);
+				errors = errors + 1;
+			end
+		end
+	endtask
+
+	// Hold reset (which also clears the register file) and blank the program.
+	task begin_program;
+		integer a;
+		begin
+			@(negedge clk) reset = 1'b1;       // never change reset on a posedge
+			for (a = 0; a < 1024; a = a + 4) write_instr(a, NOP);
+		end
+	endtask
+
+	task run_program(input int cycles);
+		begin
+			repeat (4) @(negedge clk);
+			reset = 1'b0;
+			repeat (cycles) @(negedge clk);
+		end
+	endtask
+
+	// A branch at `addr` that skips two poison instructions when taken.
+	// Each slot writes its own register, giving a signature {x12,x11,x10}:
+	//    taken     = 4   (only the target ran; both poisons were flushed)
+	//    not taken = 7   (everything ran)
+	task place_branch(input int addr, input [2:0] f3, input [4:0] rs1, input [4:0] rs2);
+		begin
+			write_instr(addr,      enc_branch(f3, rs1, rs2, 13'd12));
+			write_instr(addr + 4,  enc_addi(10, 0, 1));   // poison if taken
+			write_instr(addr + 8,  enc_addi(11, 0, 2));   // poison if taken
+			write_instr(addr + 12, enc_addi(12, 0, 4));   // branch target
+		end
+	endtask
+
+	task check_branch(input string name, input logic taken);
+		check_val({name, taken ? " taken    " : " not-taken"}, R[10] | R[11] | R[12], taken ? 32'd4 : 32'd7);
+	endtask
+
+	// Compare a against b with no hazards nearby.
+	task branch_case(input [2:0] f3, input [11:0] a, input [11:0] b, input logic taken, input string name);
+		begin
+			begin_program;
+			write_instr(4, enc_addi(1, 0, a));
+			write_instr(8, enc_addi(2, 0, b));
+			place_branch(32, f3, 1, 2);
+			run_program(22);
+			check_branch(name, taken);
+		end
+	endtask
+
+	// x5 is produced `distance` instructions before BEQ uses it. Fresh x5 = 7 and
+	// stale x5 = 0, so comparing with x3 (7) or x0 (0) exposes a stale read as
+	// a missed branch or a spurious one.
+	task branch_hazard(input logic from_load, input int distance, input logic on_rs2, input logic taken);
+		logic [4:0] other;
+		string name;
+		begin
+			begin_program;
+			write_data(32'h200, 32'd7);
+			other = taken ? 5'd3 : 5'd0;
+			write_instr(4,  enc_addi(3, 0, 7));
+			write_instr(32, from_load ? enc_lw(5, 0, 12'h200) : enc_addi(5, 0, 7));
+			if (on_rs2) place_branch(32 + 4*distance, BEQ, other, 5);
+			else        place_branch(32 + 4*distance, BEQ, 5, other);
+			run_program(28);
+			$sformat(name, "%s d%0d %s", from_load ? "lw  " : "addi", distance, on_rs2 ? "rs2" : "rs1");
+			check_branch(name, taken);
+		end
+	endtask
+
+	// x5 (a load's base address) is produced `distance` instructions earlier.
+	// A stale base reads 0x000; using the first load's address reads 0x204.
+	task load_base_hazard(input logic from_load, input int distance);
+		string name;
+		begin
+			begin_program;
+			write_data(32'h000, 32'h0000DEAD);
+			write_data(32'h204, 32'h00000208);
+			write_data(32'h208, 32'h0000600D);
+			write_instr(32, from_load ? enc_lw(5, 0, 12'h204) : enc_addi(5, 0, 12'h208));
+			write_instr(32 + 4*distance, enc_lw(6, 5, 0));
+			run_program(26);
+			$sformat(name, "%s d%0d base", from_load ? "lw  " : "addi", distance);
+			check_val(name, R[6], 32'h0000600D);
+		end
+	endtask
+
 	integer i;
 	initial
 	begin
@@ -434,6 +559,83 @@ module Core_tb;
 		check_reg(17, core_proc.InstructionDecode_Module.register_file.RF[17].RF.data_op, 32'h0F1E2D3C, "LD3fb");
 		$display("  --- store's imm[4:0] must not cancel a stall ---");
 		check_reg(30, core_proc.InstructionDecode_Module.register_file.RF[30].RF.data_op, 32'h00000777, "IMPST");
+		$display("===============================================");
+
+		// ---- phase 6: branches, one freshly reset program per case ----
+		$display("");
+		$display("============= BRANCH TEST RESULTS =============");
+		// Guard the encoder with a hand-assembled word: beq x0, x0, -8
+		check_val("encoder", enc_branch(BEQ, 0, 0, -13'sd8), 32'hFE000CE3);
+
+		$display("  --- equal operands: BGE/BGEU are >=, not > ---");
+		branch_case(BEQ,  5, 5, 1, "BEQ   5, 5");
+		branch_case(BNE,  5, 5, 0, "BNE   5, 5");
+		branch_case(BLT,  5, 5, 0, "BLT   5, 5");
+		branch_case(BGE,  5, 5, 1, "BGE   5, 5");
+		branch_case(BLTU, 5, 5, 0, "BLTU  5, 5");
+		branch_case(BGEU, 5, 5, 1, "BGEU  5, 5");
+		$display("  --- -1 vs 1: signed and unsigned must disagree ---");
+		branch_case(BEQ,  12'hFFF, 1, 0, "BEQ  -1, 1");
+		branch_case(BNE,  12'hFFF, 1, 1, "BNE  -1, 1");
+		branch_case(BLT,  12'hFFF, 1, 1, "BLT  -1, 1");
+		branch_case(BGE,  12'hFFF, 1, 0, "BGE  -1, 1");
+		branch_case(BLTU, 12'hFFF, 1, 0, "BLTU -1, 1");
+		branch_case(BGEU, 12'hFFF, 1, 1, "BGEU -1, 1");
+		$display("  --- 1 vs -1 ---");
+		branch_case(BLT,  1, 12'hFFF, 0, "BLT   1,-1");
+		branch_case(BGE,  1, 12'hFFF, 1, "BGE   1,-1");
+		branch_case(BLTU, 1, 12'hFFF, 1, "BLTU  1,-1");
+		branch_case(BGEU, 1, 12'hFFF, 0, "BGEU  1,-1");
+
+		$display("  --- operand produced 1-3 instructions earlier ---");
+		for (int ld = 0; ld < 2; ld++)
+			for (int d = 1; d <= 3; d++)
+				for (int s = 0; s < 2; s++)
+					for (int t = 0; t < 2; t++)
+						branch_hazard(ld, d, s, t);
+
+		$display("  --- load base produced 1-3 instructions earlier ---");
+		for (int ld = 0; ld < 2; ld++)
+			for (int d = 1; d <= 3; d++)
+				load_base_hazard(ld, d);
+
+		$display("  --- backward branch: sum 5+4+3+2+1 in a loop ---");
+		begin_program;
+		write_instr(4,  enc_addi(1, 0, 5));
+		write_instr(8,  enc_add(2, 2, 1));                    // loop: sum += i
+		write_instr(12, enc_addi(1, 1, 12'hFFF));             //       i--
+		write_instr(16, enc_branch(BNE, 1, 0, -13'sd8));      //       if (i != 0) goto loop
+		write_instr(20, enc_addi(3, 2, 0));                   // copy the final sum
+		run_program(60);
+		check_val("loop sum", R[3], 32'd15);
+
+		$display("  --- a flushed store / JAL must have no effect ---");
+		begin_program;
+		write_data(32'h210, 32'h0000600D);
+		write_instr(32, enc_branch(BEQ, 0, 0, 13'd12));
+		write_instr(36, 32'h20002823);                        // sw x0, 0x210(x0)
+		write_instr(40, 32'h0100006F);                        // jal x0, +16
+		write_instr(44, enc_lw(7, 0, 12'h210));               // branch target
+		write_instr(48, enc_addi(8, 0, 1));                   // skipped if the JAL redirects
+		run_program(26);
+		check_val("flushed SW ", R[7], 32'h0000600D);
+		check_val("flushed JAL", R[8], 32'd1);
+
+		$display("  --- branch's imm bits in rd must not cancel a stall ---");
+		// Not-taken BNE whose rd field (imm[4:1|11]) reads as 5. It writes no
+		// register, so the ADD still needs its write-back stall for the real x5.
+		begin_program;
+		write_instr(32, enc_addi(5, 0, 7));
+		write_instr(40, enc_branch(BNE, 0, 0, 13'd2052));
+		write_instr(44, enc_add(6, 5, 0));
+		run_program(26);
+		check_val("fake rd in EX ", R[6], 32'd7);
+		begin_program;
+		write_instr(32, enc_addi(5, 0, 7));
+		write_instr(36, enc_branch(BNE, 0, 0, 13'd2052));
+		write_instr(44, enc_add(6, 5, 0));
+		run_program(26);
+		check_val("fake rd in MEM", R[6], 32'd7);
 		$display("===============================================");
 
 		if (errors == 0)
