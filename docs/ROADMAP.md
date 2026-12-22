@@ -17,7 +17,7 @@ U-type, all loads and stores, both jumps, and all six branches.
 | ~~7~~ | ~~**Hard**~~ | ~~`BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU`~~ | ✅ **done** — new `Comparator.sv` fed by the existing post-forwarding operand muxes, a dedicated `PC + offset` adder in EX, and a `Flush_Control` that redirects only when the branch is taken. Both hazard units treat a branch like an R-type. Also fixed a missing load arm in `Stall_Control`: a load never stalled for its own base register. |
 | ~~8~~ | ~~Hard~~ | ~~`JALR`~~ | ✅ **done** — reuses `JAL`'s path with `rs1 + I-imm` as the target and bit 0 cleared in EX. Shares the I-type arms in both hazard units. |
 
-**Deliberately deferred:** `FENCE`, `ECALL`, `EBREAK` and the whole privileged
+**Deliberately deferred:** `FENCE.I`, `ECALL`, `EBREAK` and the whole privileged
 architecture (CSRs, `mstatus`/`mtvec`/`mepc`/`mcause`, trap entry, `MRET`, precise
 exceptions). This is a large, all-or-nothing layer that yields nothing demonstrable until
 nearly complete. Revisit only after Phases B and C, and only if the goal becomes running
@@ -76,9 +76,10 @@ Independent of instruction work, and arguably higher-value than any single featu
 
 - [x] ~~Cover hazard behaviour with an automated regression, not just the R-type ALU test.~~
       Done in testbench phases 4–7.
-- [ ] Investigate running the official **`riscv-tests` / `riscv-arch-test`** compliance
-      suite. "Passes the official RV32I compliance suite" is a far stronger claim than
-      "passes my own tests."
+- [x] ~~Run the official `riscv-tests`.~~ 41 of 41 rv32ui programs run pass
+      (`tests/riscv/run.py`).
+- [ ] Run **`riscv-arch-test`**, the actual compliance suite. It compares memory signatures
+      against a reference model, so it needs a different harness.
 - [ ] Consider **differential testing** against a golden ISA simulator (Spike): run the same
       program on both and compare architectural state instruction by instruction.
 - [ ] Add a proper **assembler step** — hand-encoding instruction bytes into `instr_RAM` is

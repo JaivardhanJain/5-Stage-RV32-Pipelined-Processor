@@ -37,7 +37,7 @@ module DRAM (
 );
 
   // Static parameters to set memory during compile time
-  localparam PARAM_MEM_length = 1024;
+  parameter PARAM_MEM_length = 1024;
   localparam data_addr = 0;
 
   // Declare Byte Addressed DRAM

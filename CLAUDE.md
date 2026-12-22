@@ -43,6 +43,9 @@ The testbench is self-checking: it prints PASS/FAIL per register and `ALL TESTS 
 failure count. Two harmless iverilog warnings are expected (`constant selects in always_*`
 and `Case unique/unique0 qualities are ignored`).
 
+Also run the official programs after any RTL change: `python tests/riscv/run.py` (setup in the
+README). They and `core_tb` catch different bugs, so both must pass.
+
 `vcdtrace.py` and `vcdsig.py` parse `Core_Simulation.vcd` for signal-level debugging.
 
 ---

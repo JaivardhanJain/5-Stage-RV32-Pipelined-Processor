@@ -13,9 +13,15 @@ dynamic branch prediction.
 ## Current status
 
 **All 37 RV32I computational, memory and control-flow instructions are implemented**, datapath
-and hazard handling alike. `FENCE`, `ECALL` and `EBREAK` are deliberately deferred. Verified in
-simulation by a 147-check self-checking testbench. The official RISC-V compliance suite has not
-been run yet.
+and hazard handling alike. `FENCE` executes as a NOP; `ECALL` and `EBREAK` are deliberately
+deferred. Verified in simulation two ways:
+
+- a **147-check self-checking testbench** aimed at this pipeline's hazards
+- the official **[riscv-tests](https://github.com/riscv-software-src/riscv-tests) rv32ui
+  programs: 41 of 41 run pass**, using a custom environment header in place of the CSR and
+  `ECALL` setup. Two are skipped: `fence_i` and `ma_data` (misaligned accesses)
+
+The separate `riscv-arch-test` compliance suite has not been run.
 
 Next is the M extension or branch prediction. See [ROADMAP.md](docs/ROADMAP.md).
 
@@ -78,6 +84,18 @@ If GNU `make` is available, `make sim` does the same thing.
 ALL TESTS PASSED
 ```
 
+**Run the official riscv-tests:**
+
+Needs Python 3, a host `gcc` (used only as a preprocessor) and the
+`riscv64-unknown-elf` binutils. Set `RISCV_BIN` to their folder if they are not in
+`C:/msys64/ucrt64/bin`.
+
+```bash
+git clone --depth 1 https://github.com/riscv-software-src/riscv-tests.git third_party/riscv-tests
+python tests/riscv/run.py              # everything
+python tests/riscv/run.py add jalr     # only some
+```
+
 **View waveforms:**
 
 ```bash
@@ -100,6 +118,7 @@ gtkwave Core_Simulation.vcd
 ├── ...                     supporting units (see docs/ARCHITECTURE.md)
 ├── include/core_pkg.sv     shared package: opcodes, enums, control encodings
 ├── testbench/core_tb.sv    self-checking testbench
+├── tests/riscv/            harness for the official riscv-tests
 ├── ModelSim/               ModelSim/Questa scripts (alternative simulator)
 └── docs/
     ├── ARCHITECTURE.md     what every file does and why it exists

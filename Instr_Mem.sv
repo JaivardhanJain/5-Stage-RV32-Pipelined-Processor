@@ -30,7 +30,7 @@ module Instr_Mem (
 );
 
   // Static parameters to set memory during compile time
-  localparam PARAM_MEM_length = 1024;
+  parameter PARAM_MEM_length = 1024;
 
   // Declare Byte Addressed DRAM
   logic [7:0] instr_RAM [0:PARAM_MEM_length-1];

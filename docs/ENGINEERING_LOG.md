@@ -7,6 +7,46 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-22 — Official riscv-tests: 41 of 41 rv32ui programs pass
+
+**Added** a harness in `tests/riscv/` that builds and runs the official `riscv-tests` rv32ui
+programs. No logic changed. The only RTL edit makes `PARAM_MEM_length` a `parameter` instead of
+a `localparam` in `Instr_Mem` and `DRAM`, so a testbench can ask for more than 1 KB.
+
+### Why
+
+Every earlier check was written by the same people who wrote the design, so a misreading of the
+spec would be in both. These programs are independent.
+
+### What was run
+
+One program for each of the 37 implemented instructions, plus `simple`, `ld_st`, `st_ld` and
+`fence` (upstream commit `d11abcf`). Two were skipped: `fence_i` (`FENCE.I` is not implemented)
+and `ma_data` (needs misaligned accesses to work). `FENCE` matches no decode arm and retires as
+a NOP, which is sufficient for one in-order hart with no cache.
+
+This is **not** the `riscv-arch-test` compliance suite, and does not justify "compliant".
+
+### Decisions
+
+- **A custom environment header.** The official one sets up CSRs, installs a trap handler and
+  finishes with `ECALL`. The suite is designed to have this layer replaced. The test cases are
+  unmodified.
+- **Results are reported by a store to `TOHOST`,** outside memory, and the testbench watches
+  the data memory's write port. A program that never reports is a TIMEOUT, never a pass.
+- **`-march=rv32i`,** so the assembler rejects any instruction the core does not have.
+- **8 KB of memory, not 64 KB.** `DRAM`'s `always @(*)` read is sensitive to every byte, and
+  Icarus compile time grew roughly with the square of the size: 1.4 s at 4 KB, 4.5 s at 8 KB,
+  22 s at 16 KB, unfinished after 2 minutes at 64 KB. The largest image is under 4 KB.
+
+### Negative control
+
+Eight bugs were injected into copies of the design. The official programs caught seven. They
+**missed** `JALR` leaving bit 0 of the target set, which testbench phase 7 does catch. The two
+suites cover different things, so both stay.
+
+---
+
 ## 2026-12-22 — Tier 8: JALR, and Phase A complete
 
 **Added** `JALR`: one decode arm in `ID_Stage`, one line in `EX_Stage`, and one label in each
