@@ -1,5 +1,6 @@
-# Calibration: one load-use stall and one write-back stall (distance 3).
-# expect a0=14 cycles=9 instrs=7 loaduse=1 writeback=1
+# Calibration: one load-use stall. The distance-3 read costs nothing, because the
+# register file is write-through (it was a 1-cycle stall before that).
+# expect a0=14 cycles=8 instrs=7 loaduse=1 writeback=0
     nop
     nop
     la   t0, value
@@ -14,7 +15,7 @@ bench_start:
     li   t2, 7
     nop
     nop
-    add  a0, a0, t2       # t2 is being written this cycle: 1 bubble
+    add  a0, a0, t2       # t2 is being written this cycle: no bubble
 bench_end:
     j    bench_end
     .data

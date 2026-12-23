@@ -50,12 +50,11 @@ whole pipeline around it, or build it as a properly handshaked multi-cycle unit.
 
 ## Phase C — dynamic branch prediction
 
-Phase A Tier 7 (branches) is done, so this is unblocked. **The baseline to beat is CPI 1.686**
+Phase A Tier 7 (branches) is done, so this is unblocked. **The CPI to beat is 1.564**
 (`python tests/cpi/cpi.py`, 2026-12-23), where every jump and taken branch costs a flat 2
-cycles. Perfect branch prediction alone would give 1.355.
+cycles. Perfect branch prediction alone would give about 1.23.
 
-**Worth doing first: register file write-through.** Write-back stalls are 7% of all cycles, and
-returning the value being written to a same-cycle read should remove them (modelled CPI 1.564).
+- [x] ~~Register file write-through.~~ Removed the write-back stalls: CPI 1.686 → 1.564.
 
 **Keep resolving branches in EX.** Modelled together with a predictor, resolving in ID made CPI
 worse, because branches then stall for their operands. See the 2026-12-23 log entry.

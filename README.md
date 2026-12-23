@@ -1,8 +1,8 @@
 # 5-Stage Pipelined RISC-V Processor
 
 A synthesizable-style SystemVerilog implementation of a classic 5-stage pipelined RISC-V
-processor, with full hazard handling: data forwarding, load-use stalling, write-back
-stalling, and control-flow flushing.
+processor, with full hazard handling: data forwarding, register file write-through,
+load-use stalling, and control-flow flushing.
 
 The core began as a course assignment (Georgia Tech ECE 3058, Lab 2 — a 6-instruction
 subset) and is being extended into a complete RV32I implementation, then RV32IM with
@@ -23,8 +23,9 @@ deferred. Verified in simulation two ways:
 
 The separate `riscv-arch-test` compliance suite has not been run.
 
-**Baseline CPI: 1.686** with no branch predictor, on five small hand-written benchmarks. Taken
-branches are the largest loss, at 0.331 cycles per instruction. The method and full breakdown
+**CPI: 1.564** with no branch predictor, on five small hand-written benchmarks, down from a
+baseline of 1.686 before register file write-through. Taken branches are the largest remaining
+loss, at 0.331 cycles per instruction. The method and full breakdown
 are in the [engineering log](docs/ENGINEERING_LOG.md).
 
 Next is reducing that CPI, then the M extension. See [ROADMAP.md](docs/ROADMAP.md).
@@ -50,10 +51,9 @@ Hazard handling covers every implemented instruction:
 - **Load-use stall** — 1-cycle bubble when a load result is needed by the next instruction.
   For stores this applies to the **base address only**; the store data is covered by the
   MEM→MEM path above
-- **Write-back stall** — resolves the read/write conflict in the non-write-through register
-  file. Its suppression terms are gated on each stage's write-enable, so an instruction
-  carrying a bogus `rd` field (stores and branches put `imm` bits there)
-  cannot cancel a stall by pretending it will write
+- **Register file write-through** — a register read in the same cycle it is written returns the
+  new value, so a result needed three instructions later costs nothing. `x0` is excluded and
+  always reads as zero
 - **Flush** — squashes 2 wrong-path instructions when a jump, or a branch that is actually
   taken, resolves in EX. A not-taken branch costs nothing
 

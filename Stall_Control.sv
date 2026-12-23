@@ -52,10 +52,10 @@ module Stall_Control (
         end 
 
         // 2. Stalls when reading and writing from Register File
-        // For Register Register instructions, what registers are relevant
-        if (WB_write_reg_en_ip && (src1_used || src2_used)) begin
-          stall_op  = 1'b1;
-        end
+        // For Register Register instructions, what registers are relevant - not needed bc we added new write data to read data fwding
+        //if (WB_write_reg_en_ip && (src1_used || src2_used)) begin
+          //stall_op  = 1'b1;
+        //end
 
       end
 
@@ -64,12 +64,6 @@ module Stall_Control (
         if (EX_instr_opcode_ip === OPCODE_LOAD && (ID_src1_addr_ip === EX_reg_dest_ip) && EX_reg_dest_ip !== 0) begin
           stall_op = 1'b1;
         end 
-
-        // 2. Stalls when reading and writing from Register File
-        // For Register Register instructions, what registers are relevant
-        if (WB_write_reg_en_ip && (src1_used)) begin
-          stall_op  = 1'b1;
-        end
       end
 
       OPCODE_STORE: begin
@@ -77,24 +71,12 @@ module Stall_Control (
         if ((EX_instr_opcode_ip === OPCODE_LOAD) && (ID_src1_addr_ip === EX_reg_dest_ip) && EX_reg_dest_ip !== 0) begin
           stall_op = 1'b1;
         end
-
-        // 2. Stalls when reading and writing from Register File
-        // For Register Register instructions, what registers are relevant
-        if (WB_write_reg_en_ip && (src1_used || src2_used)) begin
-          stall_op  = 1'b1;
-        end
       end
 
       OPCODE_BRANCH: begin
         if (EX_instr_opcode_ip === OPCODE_LOAD && (ID_src1_addr_ip === EX_reg_dest_ip || ID_src2_addr_ip === EX_reg_dest_ip) && EX_reg_dest_ip !== 0) begin
           stall_op = 1'b1;
         end 
-
-        // 2. Stalls when reading and writing from Register File
-        // For Register Register instructions, what registers are relevant
-        if (WB_write_reg_en_ip && (src1_used || src2_used)) begin
-          stall_op  = 1'b1;
-        end
       end
       default: begin
         stall_op = 1'b0;

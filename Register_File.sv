@@ -48,9 +48,23 @@ module Register_File#(
   // Internal signal used for encoding
   assign waddr_a = waddr_a_ip;
 
-  // Assign the output
-  assign raddr_a_op = RegisterFile[raddr_a_ip];
-  assign raddr_b_op = RegisterFile[raddr_b_ip];
+  // Read ports, with write-through.
+  //
+  // A register only takes its new value at the clock edge that ENDS the cycle, so
+  // reading one while WB is writing it would return the old value. This happens
+  // when an instruction in ID needs a result produced three instructions earlier.
+  // The new value is already waiting on the write port, so hand it straight over.
+  //
+  // Use the incoming value only when all three hold; otherwise read the array:
+  //   1. a write is really happening (an address means nothing without its enable)
+  //   2. it targets the register this port is reading
+  //   3. that register is not x0. Instructions may name x0 as their destination
+  //      (a return is jalr x0, 0(ra)), but x0 must always read as zero.
+  //
+  // Both read ports compare against the same write signals, because there is only
+  // one write port. The _a in waddr_a/wdata_a/we_a names that port, not read port A.
+  assign raddr_a_op = we_a_ip && raddr_a_ip == waddr_a_ip && raddr_a_ip != 0 ? wdata_a_ip : RegisterFile[raddr_a_ip];
+  assign raddr_b_op = we_a_ip && raddr_b_ip == waddr_a_ip && raddr_b_ip != 0 ? wdata_a_ip :RegisterFile[raddr_b_ip];
 
   // Encoder the value of the address to a one-hot encoding 32 bit string
   // that'll be used to select the correct register file

@@ -7,6 +7,91 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-23 — Register file write-through: CPI 1.686 → 1.564
+
+**Changed** `Register_File.sv` to return a value in the same cycle it is written, and removed the
+write-back stall from `Stall_Control.sv`.
+
+### Result
+
+| program | CPI before | CPI after |
+|---|---|---|
+| array_sum | 1.498 | 1.490 |
+| bubble_sort | 1.988 | 1.661 |
+| fib (recursive) | 1.525 | 1.477 |
+| linked_list | 1.498 | 1.490 |
+| sieve | 1.647 | 1.627 |
+| **all** | **1.686** | **1.564** |
+
+18644 cycles became 17304, 7.2% fewer, which is what the model predicted. `bubble_sort` gains
+most: its `lw`, `lw`, `bge` sequence lost three cycles, one load-use stall and then a write-back
+stall for each loaded value. It now loses only the first. `core_tb` passes 147/147 and
+riscv-tests 41/41.
+
+`cal_stalls` now expects 8 cycles instead of 9, because the write-back stall it contained no
+longer exists.
+
+### Problem
+
+A register takes its new value at the clock edge that ends the cycle. An instruction in ID that
+reads a register while WB is writing it therefore gets the old value. This is the distance-3
+case: the producer is three instructions ahead, too old for the forwarding muxes in EX.
+
+The core handled this by stalling for a cycle. In the baseline that cost 1338 of 18644
+cycles (7.2%), the third-largest loss after branches and jumps.
+
+### Fix
+
+The new value is already on the register file's write port, so each read port returns it directly
+when all three of these hold:
+
+1. **`we_a_ip` is high.** An address means nothing without its enable, the same rule as the
+   Tier 6b stall gating.
+2. **The write address equals the read address.**
+3. **The register is not `x0`.** Instructions can name `x0` as their destination, and a return
+   (`jalr x0, 0(ra)`) does. Without this check a read of `x0` could return that value.
+
+With that in place, the write-back stall was removed from all four `Stall_Control` arms. The
+load-use stalls stay.
+
+### Decisions
+
+- **Write-through, not a flip-flop clocked on the opposite edge.** It keeps the design on one
+  clock edge. The cost is a longer combinational path: the WB mux, then the register file's
+  output mux, then decode's operand mux, all in one cycle.
+- **Two steps, in this order.** Adding write-through first is safe, because the stalls mean it is
+  never needed. Removing the stalls first would break the core.
+- **The stall-suppression gating from Tier 6b step 5c is now unused.** It only refined the
+  write-back stall. `src1_used`, `src2_used`, the two `_write_en` signals and the inputs feeding
+  them are still in `Stall_Control`, to be removed separately.
+
+### Negative controls
+
+Run on scratch copies before the change was made:
+
+| variant | `core_tb` | riscv-tests | CPI |
+|---|---|---|---|
+| write-through, stalls removed | 147/147 | 41/41 | **1.564** |
+| stalls removed, no write-through | 126/147 | not run | wrong results |
+| write-through without the `x0` check | 145/147 | 39/41 | – |
+
+The last two rows show the suites catch a mistake in either half.
+
+### Bugs along the way
+
+Port A, first version:
+
+- It compared `raddr_a_op`, the value read, instead of `raddr_a_ip`, the register number. That
+  also made the output depend on itself.
+- It returned `RegisterFile[waddr_a]`, which is still the old value until the clock edge. The new
+  one is `wdata_a_ip`.
+
+Port B, first version: it used `we_b_ip`, `waddr_b_ip` and `wdata_b_ip`, which do not exist. The
+register file has two read ports but one write port, so both reads compare against the same `_a`
+write signals.
+
+---
+
 ## 2026-12-23 — Baseline CPI: 1.686 with no branch predictor
 
 **Added** `tests/cpi/`: a measuring testbench (`cpi_tb.sv`), five benchmarks, three calibration

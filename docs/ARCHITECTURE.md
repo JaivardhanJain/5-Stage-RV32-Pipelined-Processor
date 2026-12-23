@@ -27,8 +27,8 @@ flowchart LR
 **Key structural facts:**
 
 - The register file is **written on the rising clock edge and read combinationally**. It is
-  **not** write-through — a read in the same cycle as a write returns the *old* value. This
-  is the reason the write-back stall exists (§5.2).
+  **write-through** — a read in the same cycle as a write returns the *new* value, so no stall
+  is needed for that case (§5.2).
 - Jumps and branches resolve in **EX**, so a taken one must squash the 2 instructions already fetched
   behind it (§5.3).
 - Both memories are byte-addressed and store instruction/data words **little-endian**,
@@ -61,7 +61,7 @@ flowchart LR
 | File | What it does | Why it's needed |
 |---|---|---|
 | **`FWD_Control.sv`** | Compares the source registers of the instruction in EX against the destination registers in EX/MEM and MEM/WB. Emits `FA`/`FB` mux select codes. EX/MEM is checked first so the **newest** value wins. | Eliminates most RAW data hazards without stalling. Purely combinational. |
-| **`Stall_Control.sv`** | Raises `stall_op` for (1) **load-use** hazards — a load in EX whose destination is a source of the instruction in ID; (2) **write-back** hazards — a distance-3 read/write conflict, suppressed when a newer forwardable copy exists in EX/MEM. | Covers the two cases forwarding *cannot* fix. Lives inside `ID_Stage`. |
+| **`Stall_Control.sv`** | Raises `stall_op` for **load-use** hazards — a load in EX whose destination is a source of the instruction in ID. | Covers the one case forwarding *cannot* fix. Lives inside `ID_Stage`. |
 | **`Flush_Control.sv`** | Asserts `flush_en` when a control-flow change resolves in EX: a `JAL` or `JALR` with a valid ALU result, or a branch the comparator reports as valid **and** taken. | Squashes the 2 wrong-path instructions in IF and ID. A not-taken branch flushes nothing. Instantiated inside `EX_Stage`. |
 
 ### Functional units
@@ -70,7 +70,7 @@ flowchart LR
 |---|---|---|
 | **`ALU.sv`** | Combinational arithmetic/logic: add, sub, set-less-than (signed/unsigned), AND/OR/XOR, and the three shifts. Emits `alu_result` and `alu_valid`. | The compute core. New ALU operations get a `case` arm here. Also computes memory addresses and jump targets. |
 | **`Comparator.sv`** | Combinational branch comparison: six functions selected by `comparator_func_code`, whose values equal B-type `funct3`. Outputs `result` (taken) and `valid`; both are 0 when disabled or for a reserved `funct3`. | Lets a branch compare `rs1` and `rs2` while a separate adder computes its target. Fed by the **post-forwarding** operand muxes. |
-| **`Register_File.sv`** | 32 × 32-bit architectural registers, built from `DFlipFlop` instances with a one-hot write-enable decoder. Two combinational read ports, one clocked write port. `x0` is hardwired to zero (its flip-flop has `enable` tied low). | Architectural state. Note the **single write port** — this is why writeback must stay in-order, one instruction per cycle. |
+| **`Register_File.sv`** | 32 × 32-bit architectural registers, built from `DFlipFlop` instances with a one-hot write-enable decoder. Two combinational read ports with write-through (§5.2), one clocked write port. `x0` is hardwired to zero (its flip-flop has `enable` tied low). | Architectural state. Note the **single write port** — this is why writeback must stay in-order, one instruction per cycle. |
 | **`DFlipFlop.sv`** | Parameterized `DATA_WIDTH` D flip-flop with synchronous reset and an enable. | Primitive building block for the register file. |
 | **`Fetch.sv`** | The PC register itself, plus the instruction-memory request signals. | Separates "hold the PC" from "decide the next PC" (which `IF_Stage` does). |
 
@@ -203,21 +203,24 @@ This required one new pipeline register: `rs2`'s *address* through the EX/MEM bu
 `FWD_Control` otherwise only knows the `rs2` of the instruction in EX. The *opcode* needed
 none — `ex_lsu_en` and `ex_lsu_operator` are already EX/MEM outputs.
 
-### 5.2 Write-back stall
+### 5.2 Register file write-through
 
-Because the register file is **not write-through**, an instruction in ID reading a register
-that WB is writing *this same cycle* gets stale data. `Stall_Control` detects that
-distance-3 conflict and stalls one cycle.
+A register takes its new value at the clock edge that ends the cycle. An instruction in ID that
+reads a register WB is writing *this same cycle* would get the old value. That is the distance-3
+case, too old for the forwarding muxes in EX.
 
-Critically, the stall is **suppressed** when the same register also matches the EX/MEM or
-MEM/WB destination — in that case a newer value is available by forwarding, and stalling
-would be both unnecessary and wrong (it would diverge from the reference behaviour).
+Each read port in `Register_File` covers it by returning the write port's data directly when:
 
-Each suppression term is gated on **that stage's write-enable**, not on the address alone. A
-destination register is an address *plus* an enable, and the address alone means nothing: a
-store carries `imm[4:0]` in its `rd` field, so matching its "destination" would suppress a
-stall that nothing then forwards. B-type has the same property (`imm[4:1|11]` sits where `rd`
-does), so branches inherit the fix.
+1. the write enable is high,
+2. the write address equals the read address, and
+3. the register is not `x0`, which must always read as zero even when an instruction names it
+   as its destination (`jalr x0, 0(ra)`).
+
+If a newer producer is also in EX or MEM, the value read here is out of date, but it does not
+matter: the forwarding muxes replace it once the instruction reaches EX.
+
+`Stall_Control` used to stall for this case. Its `src1_used` / `src2_used` logic is left over from
+that and no longer affects `stall_op`.
 
 ### 5.2a Stores stall asymmetrically
 
@@ -229,9 +232,8 @@ because they are consumed in different stages:
 | `rs1` | base address | **EX** | **yes** — forwarding cannot reach a load result that early |
 | `rs2` | data to store | **MEM** | **no** — §5.1a covers it |
 
-So `OPCODE_STORE`'s arm in `Stall_Control` is a hybrid: `OPCODE_OPIMM`'s load-use test
-(`src1` only) plus `OPCODE_OP`'s write-back test (`src1 || src2`). At distance 3 the asymmetry
-disappears — no forwarding path reaches either operand, so both are checked.
+So `OPCODE_STORE`'s arm in `Stall_Control` makes the same load-use test as `OPCODE_OPIMM`: `rs1`
+only.
 
 ### 5.2b Loads and branches
 
@@ -269,7 +271,7 @@ improve (see [ROADMAP.md](ROADMAP.md)).
 
 - **A jump or branch target that is not 4-byte aligned** fetches a misaligned word instead of
   raising an exception.
-- **No branch prediction.** Every jump and taken branch costs 2 cycles. Baseline CPI is 1.686
+- **No branch prediction.** Every jump and taken branch costs 2 cycles. CPI is 1.564
   (`tests/cpi/`).
 - **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
   → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a
