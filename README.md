@@ -23,7 +23,11 @@ deferred. Verified in simulation two ways:
 
 The separate `riscv-arch-test` compliance suite has not been run.
 
-Next is the M extension or branch prediction. See [ROADMAP.md](docs/ROADMAP.md).
+**Baseline CPI: 1.686** with no branch predictor, on five small hand-written benchmarks. Taken
+branches are the largest loss, at 0.331 cycles per instruction. The method and full breakdown
+are in the [engineering log](docs/ENGINEERING_LOG.md).
+
+Next is reducing that CPI, then the M extension. See [ROADMAP.md](docs/ROADMAP.md).
 
 | Group | Instructions | Status |
 |---|---|---|
@@ -96,6 +100,17 @@ python tests/riscv/run.py              # everything
 python tests/riscv/run.py add jalr     # only some
 ```
 
+**Measure CPI:**
+
+Needs Python 3 and the same binutils, but not the riscv-tests download.
+
+```bash
+python tests/cpi/cpi.py                # everything
+python tests/cpi/cpi.py fib sieve      # only some
+```
+
+It prints each program's CPI and the cycles lost to each kind of stall and flush.
+
 **View waveforms:**
 
 ```bash
@@ -119,6 +134,7 @@ gtkwave Core_Simulation.vcd
 ├── include/core_pkg.sv     shared package: opcodes, enums, control encodings
 ├── testbench/core_tb.sv    self-checking testbench
 ├── tests/riscv/            harness for the official riscv-tests
+├── tests/cpi/              CPI measurement and benchmarks
 ├── ModelSim/               ModelSim/Questa scripts (alternative simulator)
 └── docs/
     ├── ARCHITECTURE.md     what every file does and why it exists

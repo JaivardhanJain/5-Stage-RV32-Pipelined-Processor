@@ -7,6 +7,111 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-23 — Baseline CPI: 1.686 with no branch predictor
+
+**Added** `tests/cpi/`: a measuring testbench (`cpi_tb.sv`), five benchmarks, three calibration
+programs and a runner (`cpi.py`). No RTL changed.
+
+### Result
+
+| program | instructions | cycles | CPI | load-use | write-back | branch | jump |
+|---|---|---|---|---|---|---|---|
+| array_sum | 257 | 385 | 1.498 | 0 | 0.008 | 0.490 | 0 |
+| bubble_sort | 3228 | 6417 | 1.988 | 0.163 | 0.327 | 0.498 | 0 |
+| fib (recursive) | 4877 | 7435 | 1.525 | 0 | 0.048 | 0.096 | 0.381 |
+| linked_list | 257 | 385 | 1.498 | 0 | 0.008 | 0.490 | 0 |
+| sieve | 2442 | 4022 | 1.647 | 0.081 | 0.020 | 0.545 | 0 |
+| **all** | **11061** | **18644** | **1.686** | **0.066** | **0.121** | **0.331** | **0.168** |
+
+The last four columns are cycles lost per instruction. 75% of branches (1829 of 2441) are
+taken, and the core always guesses "not taken", so branches are the largest loss.
+
+### Method
+
+**1. Count at EX.** A flush only kills what is in IF and ID, so an instruction that reaches EX
+always completes. Each cycle EX therefore holds either a real instruction or a bubble:
+
+```
+cycles = instructions + load-use + write-back + branch + jump bubbles
+CPI    = cycles / instructions
+```
+
+**2. Tag every bubble with its cause.** The testbench labels a bubble when it is created and
+moves the label down the pipeline with it:
+
+| event | tag | cycles lost |
+|---|---|---|
+| stall, EX holds a load whose result ID needs | load-use | 1 |
+| any other stall | write-back | 1 |
+| flush, EX holds a branch | branch | 2 |
+| flush, EX holds `JAL` or `JALR` | jump | 2 |
+
+Whether EX holds a real instruction comes from the fetch's valid bit, which is tracked
+separately from the tags. A bubble with no tag is reported as "unexplained" and fails the run.
+
+**3. Time only the benchmark.** Counting starts when the instruction at `bench_start` enters EX
+and stops when the one at `bench_end` does. Reset and pipeline fill are excluded.
+
+**4. The overall CPI is total cycles / total instructions,** not the mean of the five CPIs, so
+longer programs weigh more.
+
+### Checking the measurement
+
+- **Calibration programs** (`cal_*`) with cycle counts worked out by hand. The runner fails if
+  one is off.
+- **Result checks:** each benchmark must also compute the right answer (`fib(12) = 144`).
+- **An independent model:** a throwaway Python simulator, written from the pipeline's stall and
+  flush rules rather than from the RTL, matched every counter on all eight programs. It is not
+  in the repo.
+
+### Bugs in the measurement
+
+- **Killed instructions were counted as completed.** The first version treated a zero opcode in
+  EX as a bubble. But when the IF/ID valid bit is low, decode drives the instruction to `z`, so
+  one of the two slots killed by each flush arrived in EX with a non-zero opcode. CPI read
+  1.338. `cal_control` caught it. Fixed by following the valid bit.
+- **`fib` used the `call` pseudo-instruction,** which stays an `auipc` + `jalr` pair unless the
+  linker relaxes it, and the build uses `--no-relax`. That added an instruction per call and
+  turned every `JAL` into a `JALR`. Fixed by writing `jal`.
+
+### What it says about the next step
+
+Upper bounds, from subtracting the lost cycles and changing nothing else:
+
+| if removed | CPI |
+|---|---|
+| all write-back stalls | 1.565 |
+| all branch losses | 1.355 |
+| all branch and jump losses | 1.187 |
+
+The Python model was then used to estimate specific designs. **These are predictions, not
+measurements of RTL:**
+
+| design | CPI | fewer cycles |
+|---|---|---|
+| register file write-through | 1.564 | 7.2% |
+| `JAL` resolved in ID | 1.644 | 2.5% |
+| branches, `JAL` and `JALR` resolved in ID | 1.551 | 8.0% |
+| bimodal, 256 counters + 64-entry BTB, resolved in EX | 1.366 | 18.9% |
+| gshare, 256 counters, 8-bit history, same BTB | 1.354 | 19.7% |
+| write-through + that gshare | 1.197 | 29.0% |
+| write-through + that gshare + resolved in ID | 1.346 | 20.1% |
+
+- **Resolving in ID saves one cycle per taken branch but needs the operands a stage earlier,**
+  so a branch right after the instruction that sets its operand stalls: 1 cycle for an ALU
+  result, 2 for a load. In `sieve` that cancels the gain.
+- **With a predictor it is a net loss:** the operand stalls hit every such branch, while the
+  saved cycle only applies to the few that are mispredicted.
+- **gshare barely beats bimodal here.** The programs are short, so tables are still warming up.
+  The model also updates history immediately, which is slightly optimistic.
+
+### Limits
+
+Five small hand-written programs, not compiled code or a standard benchmark. Quote the CPI with
+that qualification.
+
+---
+
 ## 2026-12-22 — Official riscv-tests: 41 of 41 rv32ui programs pass
 
 **Added** a harness in `tests/riscv/` that builds and runs the official `riscv-tests` rv32ui

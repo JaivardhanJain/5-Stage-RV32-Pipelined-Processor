@@ -95,6 +95,7 @@ flowchart LR
 are loaded one 32-bit word at a time through the `write_instr` task (`write_data` for data
 memory), which is the single place byte order is expressed on the test side. Prints PASS/FAIL per register and an overall verdict. Dumps `Core_Simulation.vcd`. | The primary regression test. **Self-checking** — it fails loudly rather than requiring waveform inspection. |
 | **`tests/riscv/`** | Runs the official `riscv-tests` rv32ui programs. `run.py` builds each one, `riscv_test.h` replaces the CSR/`ECALL` environment, `link.ld` places it at address 0, and `riscv_tb.sv` loads it into both memories and watches for the result store. | Independent of our own tests, so it can catch a misreading of the spec. |
+| **`tests/cpi/`** | Measures CPI. `cpi_tb.sv` counts instructions at EX and tags each bubble with its cause; `cpi.py` builds and runs the `.s` programs; the `cal_*` ones have hand-counted cycles. | Shows where cycles are lost, and gives a before/after number for each performance change. |
 | **`Makefile`** | `make sim` builds and runs; `make submit` builds the course tarball; `make clean` removes artifacts. | Convenience. Note: requires GNU `make`, which is not always present on Windows — the raw `iverilog` command in the README always works. |
 | **`ModelSim/compile.do`, `ModelSim/init.do`** | Tcl scripts for compiling and launching the design under ModelSim/Questa. | Alternative simulator, useful for its waveform viewer. |
 | **`vcdtrace.py`** | Parses a VCD and prints final register values, a stall/flush timeline, and every register write with its timestamp. | Written to diff our waveform against course-provided golden reference VCDs. Invaluable for signal-level debugging. |
@@ -268,7 +269,8 @@ improve (see [ROADMAP.md](ROADMAP.md)).
 
 - **A jump or branch target that is not 4-byte aligned** fetches a misaligned word instead of
   raising an exception.
-- **No branch prediction.** Every jump and taken branch costs 2 cycles.
+- **No branch prediction.** Every jump and taken branch costs 2 cycles. Baseline CPI is 1.686
+  (`tests/cpi/`).
 - **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
   → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a
   bubble on every `lw`/`sw` pair, which is the right trade in simulation; it is worth

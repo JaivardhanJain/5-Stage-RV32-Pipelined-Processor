@@ -50,8 +50,15 @@ whole pipeline around it, or build it as a properly handshaked multi-cycle unit.
 
 ## Phase C — dynamic branch prediction
 
-Phase A Tier 7 (branches) is done, so this is unblocked. **Record the no-predictor CPI first**:
-every taken branch currently costs a flat 2 cycles, and that is the baseline to beat.
+Phase A Tier 7 (branches) is done, so this is unblocked. **The baseline to beat is CPI 1.686**
+(`python tests/cpi/cpi.py`, 2026-12-23), where every jump and taken branch costs a flat 2
+cycles. Perfect branch prediction alone would give 1.355.
+
+**Worth doing first: register file write-through.** Write-back stalls are 7% of all cycles, and
+returning the value being written to a same-cycle read should remove them (modelled CPI 1.564).
+
+**Keep resolving branches in EX.** Modelled together with a predictor, resolving in ID made CPI
+worse, because branches then stall for their operands. See the 2026-12-23 log entry.
 
 1. **Bimodal (2-bit saturating counter) predictor + BTB.** The hard part is not the counter
    table — it's the plumbing: predicting in IF, detecting misprediction in EX, and

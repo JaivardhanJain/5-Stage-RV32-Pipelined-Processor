@@ -1,0 +1,148 @@
+//***********************************************************
+//  Module:     cpi_tb
+//  Functionality:
+//      Measures cycles per instruction for one program, and says where
+//      every lost cycle went. Run it through cpi.py.
+//
+//      It watches EX, because an instruction that reaches EX always
+//      completes: a flush only kills what is in IF and ID. So each cycle EX
+//      holds either a real instruction or a bubble, and each bubble carries
+//      a tag naming what created it:
+//
+//          cycles = instructions + load-use + write-back + branch + jump
+//
+//      Counting starts when the instruction at +start enters EX and stops
+//      when the one at +stop does, so reset and pipeline fill are excluded.
+//***********************************************************
+`timescale 1ns / 1ns
+
+module cpi_tb;
+	import CORE_PKG::*;
+
+	localparam MEM_BYTES  = 8192;            // see riscv_tb.sv before raising this
+	localparam MAX_CYCLES = 200000;
+
+	typedef enum {NONE, LOAD_USE, WRITE_BACK, BRANCH, JUMP} cause_t;
+
+	logic clk = 1;
+	logic reset = 1;
+	logic mem_enable = 1;
+	string hex;
+	logic [31:0] start_pc, stop_pc;
+	logic [7:0] image [0:MEM_BYTES-1];
+
+	defparam core_proc.InstructionFetch_Module.InstructionMemory.PARAM_MEM_length = MEM_BYTES;
+	defparam core_proc.MainMemory.PARAM_MEM_length = MEM_BYTES;
+
+	Core core_proc(
+		.clock(clk),
+		.reset(reset),
+		.mem_en(mem_enable)
+	);
+
+	always #1 clk <= ~clk;
+
+	initial begin
+		if (!$value$plusargs("hex=%s", hex) || !$value$plusargs("start=%h", start_pc)
+		    || !$value$plusargs("stop=%h", stop_pc)) begin
+			$display("ERROR need +hex, +start and +stop");
+			$finish;
+		end
+		#1;                                    // after the memories zero themselves
+		for (int i = 0; i < MEM_BYTES; i++) image[i] = 8'h00;
+		$readmemh(hex, image);
+		for (int i = 0; i < MEM_BYTES; i++) begin
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = image[i];
+			core_proc.MainMemory.data_RAM[i] = image[i];
+		end
+		repeat (4) @(negedge clk);
+		reset = 1'b0;                          // never change reset on a posedge
+	end
+
+	// ---- What is in EX and ID this cycle ----
+	logic [6:0]  ex_op, id_op;
+	logic [31:0] ex_pc;
+	logic [4:0]  ex_rd, id_rs1, id_rs2;
+	logic        stall, flush, ex_real, rs2_in_ex, load_use;
+
+	assign ex_op   = core_proc.fwd_instr_opcode;             // not usable to spot bubbles: a killed fetch decodes as z
+	assign ex_pc   = core_proc.id_instr_pc_addr_pt;
+	assign ex_rd   = core_proc.id_write_addr_reg_op;
+	assign id_op   = core_proc.InstructionDecode_Module.valid_instr_to_decode[6:0];
+	assign id_rs1  = core_proc.InstructionDecode_Module.regfile_read_addr_a_id;
+	assign id_rs2  = core_proc.InstructionDecode_Module.regfile_read_addr_b_id;
+	assign stall   = core_proc.stall === 1'b1;
+	assign flush   = core_proc.flush_en === 1'b1;
+
+	// Only used to name the stall; the core alone decides whether to stall.
+	assign rs2_in_ex = (id_op == OPCODE_OP) || (id_op == OPCODE_BRANCH);
+	assign load_use  = (ex_op == OPCODE_LOAD) && (ex_rd != 0)
+	                   && ((id_rs1 == ex_rd) || (rs2_in_ex && (id_rs2 == ex_rd)));
+
+	// Follow the fetch's valid bit into EX. Kept separate from the tags below, so
+	// a bubble that no tag accounts for shows up as "unexplained".
+	always @(posedge clk)
+		ex_real <= !reset && !flush && !stall && (core_proc.instr_mem_valid === 1'b1);
+
+	// ---- Tags that travel with the bubbles ----
+	cause_t id_tag = NONE, ex_tag = NONE;
+
+	always @(posedge clk) begin
+		if (reset) begin
+			id_tag <= NONE;
+			ex_tag <= NONE;
+		end
+		else if (flush) begin                  // kills ID and IF: two bubbles
+			id_tag <= (ex_op == OPCODE_BRANCH) ? BRANCH : JUMP;
+			ex_tag <= (ex_op == OPCODE_BRANCH) ? BRANCH : JUMP;
+		end
+		else if (stall)                        // ID holds, one bubble enters EX
+			ex_tag <= load_use ? LOAD_USE : WRITE_BACK;
+		else begin
+			ex_tag <= id_tag;
+			id_tag <= NONE;
+		end
+	end
+
+	// ---- Counters ----
+	logic running = 0;
+	integer total = 0, cycles = 0, instrs = 0, unexplained = 0;
+	integer n_load_use = 0, n_write_back = 0, n_branch = 0, n_jump = 0;
+	integer branches = 0, taken = 0, jumps = 0;
+
+	always @(posedge clk) if (!reset) begin
+		total = total + 1;
+		if (ex_real && ex_pc === start_pc) running = 1;
+
+		if (running && ex_real && ex_pc === stop_pc) begin
+			repeat (6) @(negedge clk);          // let the last instructions write back
+			$display("RESULT a0=%0d cycles=%0d instrs=%0d loaduse=%0d writeback=%0d branch=%0d jump=%0d unexplained=%0d branches=%0d taken=%0d jumps=%0d",
+			         core_proc.InstructionDecode_Module.register_file.RF[10].RF.data_op,
+			         cycles, instrs, n_load_use, n_write_back, n_branch, n_jump,
+			         unexplained, branches, taken, jumps);
+			$finish;
+		end
+		else if (total >= MAX_CYCLES) begin
+			$display("TIMEOUT pc=0x%08h", core_proc.InstructionFetch_Module.pc_addr);
+			$finish;
+		end
+		else if (running) begin
+			cycles = cycles + 1;
+			if (ex_real) begin
+				instrs = instrs + 1;
+				if (ex_op == OPCODE_BRANCH) begin
+					branches = branches + 1;
+					if (flush) taken = taken + 1;
+				end
+				if (ex_op == OPCODE_JAL || ex_op == OPCODE_JALR) jumps = jumps + 1;
+			end
+			else case (ex_tag)
+				LOAD_USE:   n_load_use   = n_load_use + 1;
+				WRITE_BACK: n_write_back = n_write_back + 1;
+				BRANCH:     n_branch     = n_branch + 1;
+				JUMP:       n_jump       = n_jump + 1;
+				default:    unexplained  = unexplained + 1;
+			endcase
+		end
+	end
+endmodule
