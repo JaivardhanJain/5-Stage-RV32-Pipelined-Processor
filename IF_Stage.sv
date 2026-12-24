@@ -37,6 +37,7 @@ module IF_Stage (
     input logic update_taken_ip,            // did it really jump?
     input logic [31:0] update_pc_ip,        // its PC
     input logic [31:0] update_target_ip,    // where it really goes
+    input logic [7:0] update_bht_idx_ip,    // BHT row its guess came from, so that same row is trained
 
     // Outputs to DECODE
     output logic instr_valid_op,              // Addr. signal sent is valid
@@ -45,7 +46,9 @@ module IF_Stage (
 
     // The guess made for this instruction. It travels with it to EX, which checks it
     output logic pred_taken_op,             // 1 = guessed that it jumps
-    output logic [31:0] pred_target_op      // where it was guessed to go
+    output logic [31:0] pred_target_op,     // where it was guessed to go
+    output logic [7:0] pred_bht_idx_op      // BHT row the guess came from. EX can't work it out
+                                            // again, because the history will have changed
 );
 
 	logic mem_instr_req_valid;
@@ -60,6 +63,7 @@ module IF_Stage (
 	// The predictor's guess for the instruction being fetched now (at pc_addr)
 	logic pred_taken;
 	logic [31:0] pred_target;
+	logic [7:0] pred_bht_idx;
 
   always @(*) begin
     if (reset == 1'b1) 
@@ -78,6 +82,7 @@ module IF_Stage (
 			instr_pc_addr_op <= 0;
 			pred_taken_op <= 0;            // an empty slot has no guess, so EX must not check one
 			pred_target_op <= 0;
+			pred_bht_idx_op <= 0;
 		end
 		else if (stall_ip == 1'b1) begin 
 			instr_pc_addr_op <= instr_pc_addr_op;
@@ -85,6 +90,7 @@ module IF_Stage (
 			instr_data_op <= instr_data_op;
 			pred_taken_op <= pred_taken_op;      // same instruction is held, so keep its guess
 			pred_target_op <= pred_target_op;
+			pred_bht_idx_op <= pred_bht_idx_op;
 		end
 		else begin
 			instr_pc_addr_op <= pc_addr;
@@ -92,6 +98,7 @@ module IF_Stage (
 			instr_data_op <= instr_data;
 			pred_taken_op <= pred_taken;
 			pred_target_op <= pred_target;
+			pred_bht_idx_op <= pred_bht_idx;
 		end
 	end
 
@@ -129,13 +136,15 @@ module IF_Stage (
 		.pc_ip(pc_addr),
 		.pred_taken_op(pred_taken),
 		.pred_target_op(pred_target),
+		.pred_bht_idx_op(pred_bht_idx),
 
 		// Update: the real result of an OLDER branch or jump, now in EX
 		.update_en_ip(update_en_ip),
 		.update_is_branch_ip(update_is_branch_ip),
 		.update_taken_ip(update_taken_ip),
 		.update_pc_ip(update_pc_ip),
-		.update_target_ip(update_target_ip)
+		.update_target_ip(update_target_ip),
+		.update_bht_idx_ip(update_bht_idx_ip)
 	);
 
 endmodule

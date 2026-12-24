@@ -55,6 +55,7 @@ module EX_Stage (
   // EX is the first stage that knows the real answer, so the check happens here.
   input logic pred_taken_ip,                        // 1 = IF guessed it would jump
   input logic [31:0] pred_target_ip,                // where IF guessed it goes
+  input logic [7:0] pred_bht_idx_ip,                // BHT row that guess came from
 
   // Outputs to Branch Predictor
   output logic update_en_op,
@@ -62,6 +63,7 @@ module EX_Stage (
   output logic update_taken_op,
   output logic [31:0] update_pc_op,
   output logic [31:0] update_target_op,
+  output logic [7:0] update_bht_idx_op,             // the same row, sent back to be trained
 
   // Outputs of Pass-Through Signals to Memory
   output logic lsu_enable_pt_op,
@@ -185,6 +187,11 @@ module EX_Stage (
   assign update_taken_op     = taken;
   assign update_pc_op        = ex_pc_addr_pt_ip;
   assign update_target_op    = actual_target;
+
+  // gshare picks the row from the PC and the branch history. The history has moved
+  // on since IF made the guess, so the row is carried here and returned unchanged.
+  // Working it out again could train a different counter from the one that guessed.
+  assign update_bht_idx_op   = pred_bht_idx_ip;
 
   Flush_Control U_FLUSH (
     .reset(reset),

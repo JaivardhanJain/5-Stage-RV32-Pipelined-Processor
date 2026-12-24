@@ -13,7 +13,7 @@ One demo and one main number: "X times faster than software on the same core."
 
 | Step | What | Finished when | Hours |
 |---|---|---|---|
-| ~~1~~ | ~~Finish the 2-bit predictor + BTB (Phase C)~~ | ✅ **done** 2026-12-24, CPI 1.564 → 1.216 | |
+| ~~1~~ | ~~Finish the 2-bit predictor + BTB (Phase C)~~ | ✅ **done** 2026-12-24, CPI 1.564 → 1.216, then 1.177 with gshare | |
 | 2 | Synthesis cleanup and block RAM | synthesizes with no latches, suites still pass | 12–18 |
 | 3 | Basic SoC: address decoder, memory-mapped UART and timer, C firmware | C "hello" prints from the ZedBoard | 23–38 |
 | 4 | M extension (Phase B) | all `rv32um` tests pass | 15–25 |
@@ -113,24 +113,23 @@ whole pipeline around it, or build it as a properly handshaked multi-cycle unit.
 
 ## Phase C — dynamic branch prediction (step 1)
 
-**Item 1 is done: CPI is 1.216** (`python tests/cpi/cpi.py`, 2026-12-24). Guessing every branch and
-jump correctly would give 1.066, so 0.150 is still to be won.
+**The predictor and gshare are done: CPI is 1.177** (`python tests/cpi/cpi.py`, 2026-12-25). Guessing
+every branch and jump correctly would give 1.066, so 0.111 is still to be won.
 
 - [x] ~~Register file write-through.~~ Removed the write-back stalls: CPI 1.686 → 1.564.
 
 **Keep resolving branches in EX.** Modelled together with a predictor, resolving in ID made CPI
 worse, because branches then stall for their operands. See the 2026-12-23 log entry.
 
-**The plan above needs only item 1.** The rest is optional.
+**The plan above needs nothing more here.** The return address stack is optional.
 
 1. ~~**Bimodal (2-bit saturating counter) predictor + BTB.**~~ ✅ CPI 1.564 → 1.216.
-2. **Return address stack** (8 entries). The model predicts 1.164. It fixes `fib`, where 292 of
+2. **Return address stack** (8 entries). The model predicts 1.128. It fixes `fib`, where 292 of
    930 jumps are guessed wrong.
-3. **gshare** — add a global history register and XOR it into the counter index. The model
-   predicts 1.128 on top of item 2. The index used for the guess must travel to EX, because the
-   history will have changed by the time the counter is trained.
+3. ~~**gshare.**~~ ✅ CPI 1.216 → 1.177.
 4. ~~**Instrument it.**~~ ✅ `cpi.py` reports wrong guesses for branches and jumps, and the
-   cycles each costs. gshare needs longer benchmarks to be compared fairly.
+   cycles each costs. Longer benchmarks
+   would compare the two predictors more fairly.
 
 Building both and reporting the measured delta is worth substantially more than
 implementing either one alone, because it demonstrates evaluation methodology rather than

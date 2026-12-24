@@ -50,10 +50,12 @@ module ID_Stage (
   // instruction. ID doesn't use it, only passes it on
   input logic pred_taken_ip,
   input logic [31:0] pred_target_ip,
+  input logic [7:0] pred_bht_idx_ip,        // BHT row the guess came from
 
   // Outputs to EX: the same guess, one stage later, for EX to check
   output logic pred_taken_op,
   output logic [31:0] pred_target_op,
+  output logic [7:0] pred_bht_idx_op,
 
   // Pass through to Writeback
   output logic [4:0] write_reg_addr_op,
@@ -374,6 +376,7 @@ module ID_Stage (
       pc_mux_op <= NOP_PC_MUX;
       pred_taken_op <= 0;       // an empty slot has no guess. A leftover "taken" would
       pred_target_op <= 0;      // look like a wrong guess in EX and cause a false flush
+      pred_bht_idx_op <= 0;
       wb_mux_op <= NO_WRITEBACK;
       write_reg_addr_op <= 0;
       EX_instruction_opcode <= 0;
@@ -403,6 +406,7 @@ module ID_Stage (
       pc_mux_op <= pc_mux_inter;
       pred_taken_op <= pred_taken_ip;
       pred_target_op <= pred_target_ip;
+      pred_bht_idx_op <= pred_bht_idx_ip;
 
       wb_mux_op <= writeback_mux;
 

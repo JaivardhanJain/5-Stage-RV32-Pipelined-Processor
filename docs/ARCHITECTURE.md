@@ -277,12 +277,13 @@ Cost: **2 cycles per wrong guess**, nothing for a right one.
 
 ### 5.4 Branch prediction
 
-`Branch_Predictor` has two tables, both indexed from PC bit 2 upwards:
+`Branch_Predictor` is a gshare predictor. It has two tables and an 8-bit history register, `ghr`,
+holding the results of the last 8 branches, newest in bit 0:
 
 | Table | Size | Index | Holds |
 |---|---|---|---|
 | BTB | 64 entries | `pc[7:2]` | valid, is-branch, 24-bit tag `pc[31:8]`, target |
-| BHT | 256 × 2-bit counters | `pc[9:2]` | 0, 1 = predict not taken; 2, 3 = predict taken |
+| BHT | 256 × 2-bit counters | `pc[9:2] ^ ghr` | 0, 1 = predict not taken; 2, 3 = predict taken |
 
 **Lookup, in IF, for every PC.** The instruction is not decoded yet, so a BTB hit is what says it
 is a branch or jump. It is predicted taken on a hit, if it is a jump or its counter is 2 or 3.
@@ -291,8 +292,12 @@ is a branch or jump. It is predicted taken on a hit, if it is a jump or its coun
 two cycles later, when IF is already guessing about something else. It is held on a stall and
 cleared for an empty slot.
 
-**Training, from EX.** A branch moves its counter one step towards what really happened, stopping
-at 0 and 3. Any instruction that jumped is written to the BTB. Jumps do not use a counter.
+**The BHT row travels with the guess too.** `ghr` has usually changed by the time a branch reaches
+EX, so working the row out again could train a different counter from the one that guessed. EX
+returns the row it was given (`pred_bht_idx` down, `update_bht_idx` back).
+
+**Training, from EX.** A branch shifts its result into `ghr` and moves its counter one step towards what really happened, stopping
+at 0 and 3. Counters start at 2, "weakly taken". Any instruction that jumped is written to the BTB. Jumps use neither a counter nor the history.
 
 The predictor can only cost cycles, never correctness, because EX checks every guess. That also
 means a broken one can pass every value check, so testbench phase 8 counts flushes too.
@@ -305,7 +310,7 @@ means a broken one can pass every value check, so testbench phase 8 counts flush
   raising an exception.
 - **Returns are often mispredicted.** The BTB remembers one target per instruction, so a function
   called from several places usually returns to a different one. A return address stack would
-  fix this. CPI is 1.216 (`tests/cpi/`).
+  fix this. CPI is 1.177 (`tests/cpi/`).
 - **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
   → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a
   bubble on every `lw`/`sw` pair, which is the right trade in simulation; it is worth

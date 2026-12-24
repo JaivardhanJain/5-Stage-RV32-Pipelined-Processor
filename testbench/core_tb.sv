@@ -785,8 +785,9 @@ module Core_tb;
 		check_loop("after rst ");
 
 		$display("  --- 2-bit counter: one exit does not undo the learning ---");
-		// Inner loop of 4, entered 3 times. Inner: wrong once cold, then only at
-		// its 3 exits. Outer: wrong cold and at its exit. 4 + 2 = 6.
+		// Inner loop of 4, entered 3 times. The flush counts here and below depend
+		// on the exact predictor (gshare, 8 bits of history, counters starting at 2)
+		// and on when it is trained. They come from a separate timed model.
 		begin_program;
 		write_instr(28, enc_addi(1, 0, 3));
 		write_instr(32, enc_addi(5, 0, 4));                   // outer
@@ -797,12 +798,32 @@ module Core_tb;
 		write_instr(52, enc_branch(BNE, 1, 0, -13'sd20));
 		run_program(80);
 		check_val("nested     count  ", R[2], 32'd12);
-		check_flushes("nested    ", 6);
+		check_flushes("nested    ", 5);
+
+		$display("  --- history: an alternating branch becomes predictable ---");
+		// The BNE at 40 goes taken, not taken, taken... 24 times. One counter per
+		// branch cannot learn that (the 2-bit predictor alone flushes 26 times).
+		// With history, the two cases use different counters, so it is soon right.
+		// The branch also waits for a load, so its BHT row must survive a stall.
+		begin_program;
+		for (int k = 0; k < 24; k++) write_data(32'h200 + 4*k, (k % 2 == 0) ? 1 : 0);
+		write_instr(4,  enc_addi(1, 0, 24));
+		write_instr(8,  enc_addi(7, 0, 12'h200));
+		write_instr(32, enc_addi(7, 7, 4));
+		write_instr(36, enc_lw(6, 7, -12'sd4));
+		write_instr(40, enc_branch(BNE, 6, 0, 13'd8));
+		write_instr(44, enc_addi(3, 3, 1));                   // runs when not taken
+		write_instr(48, enc_addi(1, 1, -12'sd1));
+		write_instr(52, enc_branch(BNE, 1, 0, -13'sd20));
+		run_program(220);
+		check_val("alternate  count  ", R[3], 32'd12);
+		check_flushes("alternate ", 6);
 
 		$display("  --- a branch that stops being taken is unlearned ---");
-		// The BLT is taken on passes 1-2 and never again. Wrong on 1 (never seen),
-		// then on 3 and 4 while the counter falls 3 -> 1. Right on 5-8, and the
-		// counter must stay at 0 rather than wrap to 3. Plus 2 for the loop's BNE.
+		// The BLT is taken on passes 1-2 and never again. Each new history starts
+		// from a fresh "taken" counter, so this costs more than the 5 flushes of a
+		// predictor without history. It also catches training a row that EX worked
+		// out again (9), and history left over from the program above.
 		begin_program;
 		write_instr(4,  enc_addi(1, 0, 8));
 		write_instr(8,  enc_addi(5, 0, 3));
@@ -813,7 +834,7 @@ module Core_tb;
 		write_instr(48, enc_branch(BNE, 1, 0, -13'sd16));
 		run_program(80);
 		check_val("unlearn    count  ", {R[2][15:0], R[3][15:0]}, 32'h00080006);
-		check_flushes("unlearn   ", 5);
+		check_flushes("unlearn   ", 8);
 
 		$display("  --- a correctly guessed jump redirects only once ---");
 		// The JAL is wrong on pass 1 only; the BNE on pass 1 and the exit. If the
@@ -833,6 +854,23 @@ module Core_tb;
 		check_val("jump loop  after  ", {R[3][15:0], R[4][15:0]}, 32'h00060006);
 		check_val("jump loop  poison ", R[10] | R[11], 32'd0);
 		check_flushes("jump loop ", 3);
+
+		$display("  --- a jump does not use the branch counters ---");
+		// Once the loop settles, the never-taken BNE at 44 sees history 01010101 and
+		// the JAL at 976 sees 10101010, so both select the same BHT row. The BNE
+		// drives that counter to 0. The JAL must still be guessed taken.
+		begin_program;
+		write_instr(4,   enc_addi(1, 0, 12));
+		write_instr(44,  enc_branch(BNE, 0, 0, 13'd12));
+		// two NOPs, so the BNE's result is in the history before the JAL is fetched
+		write_instr(56,  enc_jal(0, 21'd920));                // to 976
+		write_instr(976, enc_jal(0, -21'sd912));              // back to 64
+		write_instr(64,  enc_addi(1, 1, -12'sd1));
+		write_instr(68,  enc_branch(BNE, 1, 0, -13'sd36));
+		write_instr(72,  enc_addi(2, 2, 1));
+		run_program(160);
+		check_val("jump row   exit   ", R[2], 32'd1);
+		check_flushes("jump row  ", 4);
 
 		$display("  --- a return guessed taken, but to the wrong place ---");
 		// Second call: the BTB still holds the first return address. The guess

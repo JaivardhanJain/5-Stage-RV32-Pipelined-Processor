@@ -120,8 +120,10 @@ module Core (
 	// Branch predictor: the guess, carried from IF to EX alongside its instruction
 	logic id_pred_taken;                                                     //guess for the instr now in ID
 	logic [31:0] id_pred_target;
+	logic [7:0] id_pred_bht_idx;                                             //BHT row that guess came from
 	logic ex_pred_taken;                                                     //guess for the instr now in EX, which checks it
 	logic [31:0] ex_pred_target;
+	logic [7:0] ex_pred_bht_idx;
 
 	// Branch predictor: the real result, sent from EX back to the predictor in IF
 	logic update_en;                                                         //a branch or jump is in EX
@@ -129,6 +131,7 @@ module Core (
 	logic update_taken;
 	logic [31:0] update_pc;
 	logic [31:0] update_target;
+	logic [7:0] update_bht_idx;                                              //the row to train: the same one that made the guess
 
 	IF_Stage InstructionFetch_Module (
 		// General Inputs
@@ -152,13 +155,15 @@ module Core (
 		.update_taken_ip(update_taken),
 		.update_pc_ip(update_pc),
 		.update_target_ip(update_target),
+		.update_bht_idx_ip(update_bht_idx),
 
 		// Outputs to Decode
 		.instr_valid_op(instr_mem_valid),
 		.instr_data_op(instr_mem_data),
 		.instr_pc_addr_op(if_instr_pc_addr),
 		.pred_taken_op(id_pred_taken),
-		.pred_target_op(id_pred_target)
+		.pred_target_op(id_pred_target),
+		.pred_bht_idx_op(id_pred_bht_idx)
 	);
 
 	ID_Stage InstructionDecode_Module (
@@ -191,8 +196,10 @@ module Core (
 		// Branch guess, passed through from IF to EX
 		.pred_taken_ip(id_pred_taken),
 		.pred_target_ip(id_pred_target),
+		.pred_bht_idx_ip(id_pred_bht_idx),
 		.pred_taken_op(ex_pred_taken),
 		.pred_target_op(ex_pred_target),
+		.pred_bht_idx_op(ex_pred_bht_idx),
 
 		// Pass through writeback signal
 		.write_reg_addr_op(id_write_addr_reg_op),
@@ -298,6 +305,7 @@ module Core (
 		// Branch guess to check against the real result
 		.pred_taken_ip(ex_pred_taken),
 		.pred_target_ip(ex_pred_target),
+		.pred_bht_idx_ip(ex_pred_bht_idx),
 
 		// Real result, back to the branch predictor in IF
 		.update_en_op(update_en),
@@ -305,6 +313,7 @@ module Core (
 		.update_taken_op(update_taken),
 		.update_pc_op(update_pc),
 		.update_target_op(update_target),
+		.update_bht_idx_op(update_bht_idx),
 
 		// Outputs to forward to Fetch for Flush Control
 		.next_PC_addr_op(alu_next_pc_addr),

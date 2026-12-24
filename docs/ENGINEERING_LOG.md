@@ -7,6 +7,71 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-25 — gshare: CPI 1.216 → 1.177
+
+**Changed** the BHT row from `pc[9:2]` to `pc[9:2] ^ ghr`, where `ghr` holds the results of the last 8
+branches. The row used for each guess now travels to EX and back.
+
+### Result
+
+| program | CPI, 2-bit | CPI, gshare | wrong branches, 2-bit | wrong branches, gshare |
+|---|---|---|---|---|
+| array_sum | 1.016 | 1.016 | 2 | 2 |
+| bubble_sort | 1.308 | 1.277 | 233 | 184 |
+| fib (recursive) | 1.214 | 1.141 | 231 | 51 |
+| linked_list | 1.016 | 1.016 | 2 | 2 |
+| sieve | 1.138 | 1.152 | 70 | 87 |
+| **all** | **1.216** | **1.177** | **538** | **326** |
+
+13446 cycles became 13022, 3.2% fewer, and 30.2% fewer than the original baseline. 87% of branches are
+guessed right, up from 78%. `core_tb` passes 174/174 and riscv-tests 41/41.
+
+`sieve` got slightly worse. gshare spreads one branch over several counters, and each has to learn.
+Jumps are unchanged: `fib`'s returns (292 of 930 wrong) need a return address stack.
+
+### Decisions
+
+Variants measured on scratch copies of the core before the change:
+
+| variant | CPI |
+|---|---|
+| **8 bits of history, counters start at 2** | **1.177** |
+| 8 bits, counters start at 1 | 1.199 |
+| 6 bits, start at 2 | 1.186 |
+| 4 bits, start at 2 | 1.198 |
+| 8 bits, start at 2, row worked out again in EX | 1.189 |
+| 8 bits, start at 2, history updated in IF with the guess | 1.178 |
+| no history, start at 2 | 1.216 |
+
+- **Counters start at "weakly taken".** Most branches are taken, and with history many counters are
+  used for the first time. Without history the starting value made no difference.
+- **Carry the row, don't recompute it.** The history has changed by the time a branch is in EX.
+- **Update the history in EX, not in IF.** Updating in IF with the guess keeps it more current, but
+  needs repairing after every wrong guess. It gained nothing here.
+- **These settings were chosen on the same five programs that measure them**, so the result may
+  flatter the design. Programs not used for tuning would be a fairer test.
+
+### Bugs along the way
+
+- **The guess did not use the history.** The XOR was applied only to the row sent to EX, so the guess
+  read one counter and EX trained another. It compiled, and against a model it gave 14,957 wrong
+  guesses in 200,000 random steps.
+- **`2'b2`** is not a legal literal, because `b` means binary.
+
+### Tests
+
+Exact flush counts depend on the predictor, so two phase 8 values changed: nested loops 6 → 5, and the
+branch that stops being taken 5 → 8. The new values come from a separate timed model, which also
+reproduced the old ones. Two cases were added:
+
+- **An alternating branch behind a load.** 6 flushes, against 26 for the 2-bit predictor.
+- **A jump that shares a BHT row with a never-taken branch.** Counters that start at "taken" had
+  hidden the "jump stored as a branch" bug from the older test.
+
+All 27 bugs injected into copies of the design are caught by phase 8. Phases 1–7 catch 4.
+
+---
+
 ## 2026-12-24 — 2-bit branch predictor + BTB: CPI 1.564 → 1.216
 
 **Added** `Branch_Predictor.sv`: 256 two-bit counters (BHT) and a 64-entry branch target buffer.
