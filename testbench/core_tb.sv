@@ -246,6 +246,42 @@ module Core_tb;
 		end
 	endtask
 
+	// ============ Phase 8 helpers (branch prediction) ============
+	// A wrong guess is repaired by EX, so a broken predictor can still give right
+	// answers and only run slower. Each case therefore checks the results AND how
+	// many times the core flushed, which is how many guesses were wrong.
+	integer flushes;
+	always @(posedge clk) begin
+		if (reset) flushes <= 0;
+		else if (core_proc.flush_en === 1'b1) flushes <= flushes + 1;
+	end
+
+	task check_flushes(input string name, input int expected);
+		check_val({name, " flushes"}, flushes, expected);
+	endtask
+
+	// A 10-pass loop at `addr`. Guesses: wrong on pass 1 (never seen), right on
+	// passes 2-9, wrong on the exit. x3 and x4 are the two instructions after it,
+	// so each must run exactly once: that checks the return to PC + 4.
+	task place_loop(input int addr);
+		begin
+			write_instr(4,         enc_addi(1, 0, 10));
+			write_instr(addr,      enc_addi(2, 2, 3));
+			write_instr(addr + 4,  enc_addi(1, 1, -12'sd1));
+			write_instr(addr + 8,  enc_branch(BNE, 1, 0, -13'sd8));
+			write_instr(addr + 12, enc_addi(3, 3, 1));
+			write_instr(addr + 16, enc_addi(4, 4, 1));
+		end
+	endtask
+
+	task check_loop(input string name);
+		begin
+			check_val({name, " sum    "}, R[2], 32'd30);
+			check_val({name, " exit   "}, {R[3][15:0], R[4][15:0]}, 32'h00010001);
+			check_flushes(name, 2);
+		end
+	endtask
+
 	integer i;
 	initial
 	begin
@@ -731,6 +767,122 @@ module Core_tb;
 		check_val("second return", R[21], 32'd1);
 		check_val("past return  ", R[22], 32'd0);
 		check_val("link register", R[1],  32'd52);
+		$display("===============================================");
+
+		// ---- phase 8: branch prediction, one freshly reset program per case ----
+		$display("");
+		$display("======= BRANCH PREDICTION TEST RESULTS ========");
+		$display("  --- a loop learns its branch, and recovers at the exit ---");
+		begin_program;
+		place_loop(32);
+		run_program(70);
+		check_loop("loop      ");
+		// Same program again. Entries left over from the last run would hide the
+		// first wrong guess, so this fails if reset does not clear the tables.
+		begin_program;
+		place_loop(32);
+		run_program(70);
+		check_loop("after rst ");
+
+		$display("  --- 2-bit counter: one exit does not undo the learning ---");
+		// Inner loop of 4, entered 3 times. Inner: wrong once cold, then only at
+		// its 3 exits. Outer: wrong cold and at its exit. 4 + 2 = 6.
+		begin_program;
+		write_instr(28, enc_addi(1, 0, 3));
+		write_instr(32, enc_addi(5, 0, 4));                   // outer
+		write_instr(36, enc_addi(2, 2, 1));                   // inner
+		write_instr(40, enc_addi(5, 5, -12'sd1));
+		write_instr(44, enc_branch(BNE, 5, 0, -13'sd8));
+		write_instr(48, enc_addi(1, 1, -12'sd1));
+		write_instr(52, enc_branch(BNE, 1, 0, -13'sd20));
+		run_program(80);
+		check_val("nested     count  ", R[2], 32'd12);
+		check_flushes("nested    ", 6);
+
+		$display("  --- a branch that stops being taken is unlearned ---");
+		// The BLT is taken on passes 1-2 and never again. Wrong on 1 (never seen),
+		// then on 3 and 4 while the counter falls 3 -> 1. Right on 5-8, and the
+		// counter must stay at 0 rather than wrap to 3. Plus 2 for the loop's BNE.
+		begin_program;
+		write_instr(4,  enc_addi(1, 0, 8));
+		write_instr(8,  enc_addi(5, 0, 3));
+		write_instr(32, enc_addi(2, 2, 1));
+		write_instr(36, enc_branch(BLT, 2, 5, 13'd8));
+		write_instr(40, enc_addi(3, 3, 1));                   // runs when not taken
+		write_instr(44, enc_addi(1, 1, -12'sd1));
+		write_instr(48, enc_branch(BNE, 1, 0, -13'sd16));
+		run_program(80);
+		check_val("unlearn    count  ", {R[2][15:0], R[3][15:0]}, 32'h00080006);
+		check_flushes("unlearn   ", 5);
+
+		$display("  --- a correctly guessed jump redirects only once ---");
+		// The JAL is wrong on pass 1 only; the BNE on pass 1 and the exit. If the
+		// JAL still redirected from EX, its target would run twice per pass.
+		begin_program;
+		write_instr(4,  enc_addi(1, 0, 6));
+		write_instr(32, enc_addi(1, 1, -12'sd1));
+		write_instr(36, enc_jal(0, 21'd12));
+		write_instr(40, enc_addi(10, 10, 1));                 // poison
+		write_instr(44, enc_addi(11, 11, 1));                 // poison
+		write_instr(48, enc_addi(2, 2, 1));                   // JAL target
+		write_instr(52, enc_addi(3, 3, 1));
+		write_instr(56, enc_addi(4, 4, 1));
+		write_instr(60, enc_branch(BNE, 1, 0, -13'sd28));
+		run_program(80);
+		check_val("jump loop  target ", R[2], 32'd6);
+		check_val("jump loop  after  ", {R[3][15:0], R[4][15:0]}, 32'h00060006);
+		check_val("jump loop  poison ", R[10] | R[11], 32'd0);
+		check_flushes("jump loop ", 3);
+
+		$display("  --- a return guessed taken, but to the wrong place ---");
+		// Second call: the BTB still holds the first return address. The guess
+		// has the right direction and the wrong target, so it must still flush.
+		begin_program;
+		write_instr(40,  enc_jal(1, 21'd60));                 // call 100
+		write_instr(44,  enc_addi(20, 20, 1));                // first return lands here
+		write_instr(48,  enc_addi(21, 21, 1));
+		write_instr(52,  enc_jal(1, 21'd48));                 // call 100
+		write_instr(56,  enc_addi(22, 22, 1));                // second return lands here
+		write_instr(60,  enc_jal(0, 0));                      // stop: jump to self
+		write_instr(100, enc_addi(23, 23, 1));
+		write_instr(104, enc_addi(24, 24, 1));
+		write_instr(108, enc_jalr(0, 1, 0));                  // return
+		run_program(70);
+		check_val("two calls  first  ", {R[20][15:0], R[21][15:0]}, 32'h00010001);
+		check_val("two calls  second ", R[22], 32'd1);
+		check_val("two calls  body   ", {R[23][15:0], R[24][15:0]}, 32'h00020002);
+		check_flushes("two calls ", 5);                       // 2 calls, 2 returns, first jump to self
+
+		$display("  --- the guess survives a load-use stall ---");
+		// Linked list: 0x200 -> 0x210 -> 0x220 -> 0x230 -> 0. The BNE waits in ID
+		// for the load on every pass, and must still have its guess afterwards.
+		begin_program;
+		write_data(32'h200, 32'h210);
+		write_data(32'h210, 32'h220);
+		write_data(32'h220, 32'h230);
+		write_data(32'h230, 32'h000);
+		write_instr(4,  enc_addi(1, 0, 12'h200));
+		write_instr(32, enc_addi(2, 2, 1));
+		write_instr(36, enc_lw(1, 1, 0));
+		write_instr(40, enc_branch(BNE, 1, 0, -13'sd8));
+		write_instr(44, enc_addi(3, 3, 1));
+		run_program(60);
+		check_val("list       nodes  ", R[2], 32'd4);
+		check_val("list       exit   ", R[3], 32'd1);
+		check_flushes("list      ", 2);
+
+		$display("  --- same BTB row, different tag: not a hit ---");
+		// 296 is 256 bytes after the loop's branch at 40, so both use one BTB
+		// row. The tag is what stops the ADDI there being guessed as a jump.
+		begin_program;
+		place_loop(32);
+		write_instr(48,  enc_jal(4, 21'd232));                // on to 280
+		write_instr(280, enc_addi(3, 3, 0));
+		write_instr(296, enc_addi(6, 6, 1));
+		write_instr(300, enc_addi(7, 7, 1));
+		run_program(90);
+		check_val("alias      run    ", {R[6][15:0], R[7][15:0]}, 32'h00010001);
+		check_flushes("alias     ", 3);
 		$display("===============================================");
 
 		if (errors == 0)

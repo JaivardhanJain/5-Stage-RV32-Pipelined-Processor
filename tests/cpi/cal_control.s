@@ -1,5 +1,6 @@
-# Calibration: 2 lost cycles per taken branch and per jump, 0 if not taken.
-# expect a0=3 cycles=11 instrs=5 branch=4 jump=2 branches=3 taken=2 jumps=1
+# Calibration: with the predictor empty, 2 lost cycles per taken branch and per
+# jump, 0 if not taken.
+# expect a0=3 cycles=11 instrs=5 branch=4 jump=2 branches=3 taken=2 wrong=2 jumps=1 jwrong=1
     nop
     nop
     li   a0, 3

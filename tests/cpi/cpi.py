@@ -43,11 +43,13 @@ def one(name):
         bad.append("the counts do not add up to the cycles")
     return name, r, bad
 
+def ratio(part, whole): return "%d/%d" % (part, whole) if whole else "-"
+
 def row(name, r):
     n = float(r["instrs"])
     return "  %-13s %6d %7d  %5.3f   " % (name, r["instrs"], r["cycles"], r["cycles"] / n) \
         + " ".join("%9.3f" % (r[k] / n) for k in LOSSES) \
-        + "   %s" % ("%d/%d" % (r["taken"], r["branches"]) if r["branches"] else "-")
+        + "   %11s %11s" % (ratio(r["wrong"], r["branches"]), ratio(r["jwrong"], r["jumps"]))
 
 def main():
     os.makedirs(BUILD, exist_ok=True)
@@ -67,8 +69,8 @@ def main():
     for name, r, bad in cal: print("  %-13s %s" % (name, "FAIL" if bad else "PASS"))
     if bench:
         print("\n  %-13s %6s %7s  %5s   %s" % ("", "", "", "", "cycles lost per instruction to"))
-        print("  %-13s %6s %7s  %5s   %9s %9s %9s %9s   %s" % (
-            "program", "instrs", "cycles", "CPI", "load-use", "writeback", "branch", "jump", "taken"))
+        print("  %-13s %6s %7s  %5s   %9s %9s %9s %9s   %11s %11s" % (
+            "program", "instrs", "cycles", "CPI", "load-use", "writeback", "branch", "jump", "br. wrong", "jump wrong"))
         good = [r for _, r, bad in bench if not bad]
         for name, r, bad in bench: print(row(name, r) if not bad else "  %-13s FAIL" % name)
         if len(good) > 1: print(row("all", {k: sum(r[k] for r in good) for k in good[0]}))

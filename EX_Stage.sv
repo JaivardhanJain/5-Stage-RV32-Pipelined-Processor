@@ -56,6 +56,13 @@ module EX_Stage (
   input logic pred_taken_ip,                        // 1 = IF guessed it would jump
   input logic [31:0] pred_target_ip,                // where IF guessed it goes
 
+  // Outputs to Branch Predictor
+  output logic update_en_op,
+  output logic update_is_branch_op,
+  output logic update_taken_op,
+  output logic [31:0] update_pc_op,
+  output logic [31:0] update_target_op,
+
   // Outputs of Pass-Through Signals to Memory
   output logic lsu_enable_pt_op,
   output load_store_func_code ex_lsu_operator_pt_op,
@@ -78,7 +85,6 @@ module EX_Stage (
   output logic [31:0] ex_pc_addr_pt_op,
   output logic [31:0] ex_uimmd_pt_op,
   output logic flush_en_op
-
 );
 
   logic [31:0] alu_result;
@@ -173,6 +179,12 @@ module EX_Stage (
       default:            mem_wdata = mem_wdata_pt_ip;
     endcase
   end 
+
+  assign update_en_op        = next_PC_addr_valid_op;
+  assign update_is_branch_op = pc_mux_ip == BRANCH_RESULT;
+  assign update_taken_op     = taken;
+  assign update_pc_op        = ex_pc_addr_pt_ip;
+  assign update_target_op    = actual_target;
 
   Flush_Control U_FLUSH (
     .reset(reset),

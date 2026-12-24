@@ -46,6 +46,15 @@ module ID_Stage (
   output logic comparator_en_op,
   output comparator_func_code comparator_func_op, //Selects the Comparator operation to perform
 
+  // Inputs from branch predictor (via the IF/ID buffer): the guess made for this
+  // instruction. ID doesn't use it, only passes it on
+  input logic pred_taken_ip,
+  input logic [31:0] pred_target_ip,
+
+  // Outputs to EX: the same guess, one stage later, for EX to check
+  output logic pred_taken_op,
+  output logic [31:0] pred_target_op,
+
   // Pass through to Writeback
   output logic [4:0] write_reg_addr_op,
   output write_back_mux_selector wb_mux_op,
@@ -363,6 +372,8 @@ module ID_Stage (
       // Forwarded Instruction State to Flush Control
       pc_branch_offset_op <= 0;
       pc_mux_op <= NOP_PC_MUX;
+      pred_taken_op <= 0;       // an empty slot has no guess. A leftover "taken" would
+      pred_target_op <= 0;      // look like a wrong guess in EX and cause a false flush
       wb_mux_op <= NO_WRITEBACK;
       write_reg_addr_op <= 0;
       EX_instruction_opcode <= 0;
@@ -390,6 +401,8 @@ module ID_Stage (
       // Forwarded Instruction State to Flush Control
       pc_branch_offset_op <= pc_branch_offset;
       pc_mux_op <= pc_mux_inter;
+      pred_taken_op <= pred_taken_ip;
+      pred_target_op <= pred_target_ip;
 
       wb_mux_op <= writeback_mux;
 

@@ -13,7 +13,7 @@ One demo and one main number: "X times faster than software on the same core."
 
 | Step | What | Finished when | Hours |
 |---|---|---|---|
-| 1 | Finish the 2-bit predictor + BTB (Phase C) | all suites pass, new CPI measured | 5–8 |
+| ~~1~~ | ~~Finish the 2-bit predictor + BTB (Phase C)~~ | ✅ **done** 2026-12-24, CPI 1.564 → 1.216 | |
 | 2 | Synthesis cleanup and block RAM | synthesizes with no latches, suites still pass | 12–18 |
 | 3 | Basic SoC: address decoder, memory-mapped UART and timer, C firmware | C "hello" prints from the ZedBoard | 23–38 |
 | 4 | M extension (Phase B) | all `rv32um` tests pass | 15–25 |
@@ -22,7 +22,7 @@ One demo and one main number: "X times faster than software on the same core."
 | 7 | Instruction and data caches | hit rates and CPI measured, before and after | 25–40 |
 | 8 | Systolic array with DMA and a "done" interrupt | array results match software | 35–55 |
 | 9 | Neural network demo | speedup measured on the board | 12–20 |
-| | **Total** | | **~157–254** |
+| | **Remaining** | | **~152–246** |
 
 The hours are estimates, not measurements. The FPGA and cache steps are the least certain.
 
@@ -113,27 +113,24 @@ whole pipeline around it, or build it as a properly handshaked multi-cycle unit.
 
 ## Phase C — dynamic branch prediction (step 1)
 
-Phase A Tier 7 (branches) is done, so this is unblocked. **The CPI to beat is 1.564**
-(`python tests/cpi/cpi.py`, 2026-12-23), where every jump and taken branch costs a flat 2
-cycles. Perfect branch prediction alone would give about 1.23.
+**Item 1 is done: CPI is 1.216** (`python tests/cpi/cpi.py`, 2026-12-24). Guessing every branch and
+jump correctly would give 1.066, so 0.150 is still to be won.
 
 - [x] ~~Register file write-through.~~ Removed the write-back stalls: CPI 1.686 → 1.564.
 
 **Keep resolving branches in EX.** Modelled together with a predictor, resolving in ID made CPI
 worse, because branches then stall for their operands. See the 2026-12-23 log entry.
 
-**In progress:** `Branch_Predictor.sv` is written and passes its standalone tests. It is not
-connected to the pipeline yet. A model predicts a CPI of about 1.22 once it is.
+**The plan above needs only item 1.** The rest is optional.
 
-**The plan above needs only item 1.** gshare is optional.
-
-1. **Bimodal (2-bit saturating counter) predictor + BTB.** The hard part is not the counter
-   table — it's the plumbing: predicting in IF, detecting misprediction in EX, and
-   recovering the PC and pipeline state on a wrong guess.
-2. **gshare** — add a global history register and XOR it into the index. Once step 1 exists
-   this is a small delta.
-3. **Instrument both** — count branches, mispredictions, and flush cycles; report accuracy
-   and CPI impact at end of simulation.
+1. ~~**Bimodal (2-bit saturating counter) predictor + BTB.**~~ ✅ CPI 1.564 → 1.216.
+2. **Return address stack** (8 entries). The model predicts 1.164. It fixes `fib`, where 292 of
+   930 jumps are guessed wrong.
+3. **gshare** — add a global history register and XOR it into the counter index. The model
+   predicts 1.128 on top of item 2. The index used for the guess must travel to EX, because the
+   history will have changed by the time the counter is trained.
+4. ~~**Instrument it.**~~ ✅ `cpi.py` reports wrong guesses for branches and jumps, and the
+   cycles each costs. gshare needs longer benchmarks to be compared fairly.
 
 Building both and reporting the measured delta is worth substantially more than
 implementing either one alone, because it demonstrates evaluation methodology rather than

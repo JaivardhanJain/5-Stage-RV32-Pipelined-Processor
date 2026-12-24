@@ -24,7 +24,8 @@ SKIP = {
 }
 SOURCES = """include/core_pkg.sv tests/riscv/riscv_tb.sv Core.sv Fetch.sv Instr_Mem.sv
     IF_Stage.sv ID_Stage.sv Stall_Control.sv ALU.sv EX_Stage.sv FWD_Control.sv DRAM.sv
-    DFlipFlop.sv Register_File.sv Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv""".split()
+    DFlipFlop.sv Register_File.sv Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv
+    Branch_Predictor.sv""".split()
 
 def tool(name):
     for ext in (".exe", ""):

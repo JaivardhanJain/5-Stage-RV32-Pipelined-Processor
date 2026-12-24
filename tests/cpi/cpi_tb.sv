@@ -109,6 +109,7 @@ module cpi_tb;
 	integer total = 0, cycles = 0, instrs = 0, unexplained = 0;
 	integer n_load_use = 0, n_write_back = 0, n_branch = 0, n_jump = 0;
 	integer branches = 0, taken = 0, jumps = 0;
+	integer wrong = 0, jwrong = 0;         // guesses the core had to flush for
 
 	always @(posedge clk) if (!reset) begin
 		total = total + 1;
@@ -116,10 +117,10 @@ module cpi_tb;
 
 		if (running && ex_real && ex_pc === stop_pc) begin
 			repeat (6) @(negedge clk);          // let the last instructions write back
-			$display("RESULT a0=%0d cycles=%0d instrs=%0d loaduse=%0d writeback=%0d branch=%0d jump=%0d unexplained=%0d branches=%0d taken=%0d jumps=%0d",
+			$display("RESULT a0=%0d cycles=%0d instrs=%0d loaduse=%0d writeback=%0d branch=%0d jump=%0d unexplained=%0d branches=%0d taken=%0d wrong=%0d jumps=%0d jwrong=%0d",
 			         core_proc.InstructionDecode_Module.register_file.RF[10].RF.data_op,
 			         cycles, instrs, n_load_use, n_write_back, n_branch, n_jump,
-			         unexplained, branches, taken, jumps);
+			         unexplained, branches, taken, wrong, jumps, jwrong);
 			$finish;
 		end
 		else if (total >= MAX_CYCLES) begin
@@ -132,9 +133,13 @@ module cpi_tb;
 				instrs = instrs + 1;
 				if (ex_op == OPCODE_BRANCH) begin
 					branches = branches + 1;
-					if (flush) taken = taken + 1;
+					if (core_proc.update_taken === 1'b1) taken = taken + 1;
+					if (flush) wrong = wrong + 1;
 				end
-				if (ex_op == OPCODE_JAL || ex_op == OPCODE_JALR) jumps = jumps + 1;
+				if (ex_op == OPCODE_JAL || ex_op == OPCODE_JALR) begin
+					jumps = jumps + 1;
+					if (flush) jwrong = jwrong + 1;
+				end
 			end
 			else case (ex_tag)
 				LOAD_USE:   n_load_use   = n_load_use + 1;

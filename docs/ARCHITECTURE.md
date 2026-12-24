@@ -50,9 +50,9 @@ flowchart LR
 
 | File | What it does | Why it's needed |
 |---|---|---|
-| **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → PC mux) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch` and `Instr_Mem`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
+| **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → predicted target or `PC + 4`) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch`, `Instr_Mem` and `Branch_Predictor`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
 | **`ID_Stage.sv`** | The instruction decoder: maps opcode/`funct3`/`funct7` to an ALU operation, operand-select muxes, write-back mux, and LSU control. Generates immediates, reads the register file, and holds the **ID/EX pipeline buffer**. Instantiates `Register_File` and `Stall_Control`. | The largest and most-edited file. **Adding a new instruction almost always means adding a case here.** |
-| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), selects the PC redirect target (the ALU result with bit 0 cleared for `JAL`/`JALR`, a dedicated `PC + offset` adder for branches), and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
+| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), works out the real target (the ALU result with bit 0 cleared for `JAL`/`JALR`, a dedicated `PC + offset` adder for branches), sends the result back to train the predictor, and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
 | **`Mem_Stage.sv`** | The Load/Store Unit. Gates memory access on `lsu_en & alu_valid & mem_gnt`, selects/extends loaded data, and holds the **MEM/WB pipeline buffer**. | Where load sizing and sign/zero-extension live. It is the **only** place signedness is decided: `DRAM` returns sub-words right-aligned with zeros above, and this stage sign-extends `LB`/`LH` while passing `LBU`/`LHU` through unchanged. Also enforces alignment. |
 | **`WB_Stage.sv`** | Pure combinational mux choosing what gets written to the register file: ALU result, memory result, an immediate (`LUI`), or `PC+4` (`JAL`, `JALR`). Drives `writeback_data` and its valid bit. | The single point where a result becomes architectural state. Its output is also the MEM/WB forwarding source. |
 
@@ -62,7 +62,7 @@ flowchart LR
 |---|---|---|
 | **`FWD_Control.sv`** | Compares the source registers of the instruction in EX against the destination registers in EX/MEM and MEM/WB. Emits `FA`/`FB` mux select codes. EX/MEM is checked first so the **newest** value wins. | Eliminates most RAW data hazards without stalling. Purely combinational. |
 | **`Stall_Control.sv`** | Raises `stall_op` for **load-use** hazards — a load in EX whose destination is a source of the instruction in ID. | Covers the one case forwarding *cannot* fix. Lives inside `ID_Stage`. |
-| **`Flush_Control.sv`** | Asserts `flush_en` when a control-flow change resolves in EX: a `JAL` or `JALR` with a valid ALU result, or a branch the comparator reports as valid **and** taken. | Squashes the 2 wrong-path instructions in IF and ID. A not-taken branch flushes nothing. Instantiated inside `EX_Stage`. |
+| **`Flush_Control.sv`** | Decides whether the instruction in EX really jumped (`taken_op`), and asserts `flush_en` when IF guessed its direction or target wrong. | Squashes the 2 wrong-path instructions in IF and ID. A correct guess flushes nothing. Instantiated inside `EX_Stage`. |
 
 ### Functional units
 
@@ -70,6 +70,7 @@ flowchart LR
 |---|---|---|
 | **`ALU.sv`** | Combinational arithmetic/logic: add, sub, set-less-than (signed/unsigned), AND/OR/XOR, and the three shifts. Emits `alu_result` and `alu_valid`. | The compute core. New ALU operations get a `case` arm here. Also computes memory addresses and jump targets. |
 | **`Comparator.sv`** | Combinational branch comparison: six functions selected by `comparator_func_code`, whose values equal B-type `funct3`. Outputs `result` (taken) and `valid`; both are 0 when disabled or for a reserved `funct3`. | Lets a branch compare `rs1` and `rs2` while a separate adder computes its target. Fed by the **post-forwarding** operand muxes. |
+| **`Branch_Predictor.sv`** | Guesses, from the PC alone, whether the instruction in IF will jump and where to (§5.4). Combinational lookup, trained by EX at the clock edge. | Without it every jump and taken branch costs 2 cycles. Instantiated in `IF_Stage`. |
 | **`Register_File.sv`** | 32 × 32-bit architectural registers, built from `DFlipFlop` instances with a one-hot write-enable decoder. Two combinational read ports with write-through (§5.2), one clocked write port. `x0` is hardwired to zero (its flip-flop has `enable` tied low). | Architectural state. Note the **single write port** — this is why writeback must stay in-order, one instruction per cycle. |
 | **`DFlipFlop.sv`** | Parameterized `DATA_WIDTH` D flip-flop with synchronous reset and an enable. | Primitive building block for the register file. |
 | **`Fetch.sv`** | The PC register itself, plus the instruction-memory request signals. | Separates "hold the PC" from "decide the next PC" (which `IF_Stage` does). |
@@ -244,16 +245,17 @@ only.
 
 ### 5.3 Flush
 
-Jumps and branches resolve in EX. By then, two instructions from the fall-through path have
-already been fetched into IF and ID. `Flush_Control` asserts `flush_en`, which:
+Jumps and branches resolve in EX. By then, two more instructions have been fetched into IF and
+ID, along the path IF guessed (§5.4). If the guess was wrong, `Flush_Control` asserts `flush_en`,
+which:
 
-- forces `Next_PC` to the target selected in `EX_Stage`,
+- forces `Next_PC` to `next_PC_addr_op` from `EX_Stage`,
 - clears the IF/ID buffer, and
 - turns the ID/EX buffer contents into a bubble.
 
-The two kinds of redirect carry different conditions:
+`Flush_Control` first works out whether the instruction really jumped, as `taken_op`:
 
-| `pc_mux` | target | flush when |
+| `pc_mux` | target | jumped when |
 |---|---|---|
 | `ALU_RESULT` (`JAL`, `JALR`) | ALU: `PC + J_IMM` or `rs1 + I_IMM`, bit 0 cleared | `alu_valid` — always taken |
 | `BRANCH_RESULT` | adder: `PC + B_IMM` | comparator `valid && result` — only if taken |
@@ -261,9 +263,39 @@ The two kinds of redirect carry different conditions:
 `pc_mux` is set in ID and only says what kind of instruction it is. For a branch the decision
 does not exist until the comparator runs in EX, which is why the second condition is needed.
 
-Cost: a flat **2-cycle penalty** per jump or taken branch, and nothing for a not-taken branch.
-In effect the core statically predicts "not taken". This is what a branch predictor will later
-improve (see [ROADMAP.md](ROADMAP.md)).
+It then compares that with the guess, and flushes on either kind of mistake:
+
+| guess | really | flush | next PC |
+|---|---|---|---|
+| not taken | not taken | no | – |
+| not taken | taken | yes | the real target |
+| taken | not taken | yes | **this instruction's** `PC + 4` |
+| taken | taken, same target | no | – |
+| taken | taken, different target | yes | the real target |
+
+Cost: **2 cycles per wrong guess**, nothing for a right one.
+
+### 5.4 Branch prediction
+
+`Branch_Predictor` has two tables, both indexed from PC bit 2 upwards:
+
+| Table | Size | Index | Holds |
+|---|---|---|---|
+| BTB | 64 entries | `pc[7:2]` | valid, is-branch, 24-bit tag `pc[31:8]`, target |
+| BHT | 256 × 2-bit counters | `pc[9:2]` | 0, 1 = predict not taken; 2, 3 = predict taken |
+
+**Lookup, in IF, for every PC.** The instruction is not decoded yet, so a BTB hit is what says it
+is a branch or jump. It is predicted taken on a hit, if it is a jump or its counter is 2 or 3.
+
+**The guess travels with its instruction** through the IF/ID and ID/EX buffers, because EX checks it
+two cycles later, when IF is already guessing about something else. It is held on a stall and
+cleared for an empty slot.
+
+**Training, from EX.** A branch moves its counter one step towards what really happened, stopping
+at 0 and 3. Any instruction that jumped is written to the BTB. Jumps do not use a counter.
+
+The predictor can only cost cycles, never correctness, because EX checks every guess. That also
+means a broken one can pass every value check, so testbench phase 8 counts flushes too.
 
 ---
 
@@ -271,8 +303,9 @@ improve (see [ROADMAP.md](ROADMAP.md)).
 
 - **A jump or branch target that is not 4-byte aligned** fetches a misaligned word instead of
   raising an exception.
-- **No branch prediction.** Every jump and taken branch costs 2 cycles. CPI is 1.564
-  (`tests/cpi/`).
+- **Returns are often mispredicted.** The BTB remembers one target per instruction, so a function
+  called from several places usually returns to a different one. A return address stack would
+  fix this. CPI is 1.216 (`tests/cpi/`).
 - **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
   → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a
   bubble on every `lw`/`sw` pair, which is the right trade in simulation; it is worth

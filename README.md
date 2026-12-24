@@ -16,19 +16,25 @@ dynamic branch prediction.
 and hazard handling alike. `FENCE` executes as a NOP; `ECALL` and `EBREAK` are deliberately
 deferred. Verified in simulation two ways:
 
-- a **147-check self-checking testbench** aimed at this pipeline's hazards
+- a **170-check self-checking testbench** aimed at this pipeline's hazards
 - the official **[riscv-tests](https://github.com/riscv-software-src/riscv-tests) rv32ui
   programs: 41 of 41 run pass**, using a custom environment header in place of the CSR and
   `ECALL` setup. Two are skipped: `fence_i` and `ma_data` (misaligned accesses)
 
 The separate `riscv-arch-test` compliance suite has not been run.
 
-**CPI: 1.564** with no branch predictor, on five small hand-written benchmarks, down from a
-baseline of 1.686 before register file write-through. Taken branches are the largest remaining
-loss, at 0.331 cycles per instruction. The method and full breakdown
-are in the [engineering log](docs/ENGINEERING_LOG.md).
+**CPI: 1.216** on five small hand-written benchmarks, 28% fewer cycles than the 1.686 baseline:
 
-Next is reducing that CPI, then the M extension. See [ROADMAP.md](docs/ROADMAP.md).
+| Change | CPI |
+|---|---|
+| Baseline | 1.686 |
+| Register file write-through | 1.564 |
+| 2-bit branch predictor + BTB | **1.216** |
+
+The method and full breakdown are in the [engineering log](docs/ENGINEERING_LOG.md).
+
+The end goal is an RV32IM SoC on a ZedBoard with a systolic array. See
+[ROADMAP.md](docs/ROADMAP.md) for the build order.
 
 | Group | Instructions | Status |
 |---|---|---|
@@ -54,8 +60,10 @@ Hazard handling covers every implemented instruction:
 - **Register file write-through** — a register read in the same cycle it is written returns the
   new value, so a result needed three instructions later costs nothing. `x0` is excluded and
   always reads as zero
-- **Flush** — squashes 2 wrong-path instructions when a jump, or a branch that is actually
-  taken, resolves in EX. A not-taken branch costs nothing
+- **Branch prediction** — a 256-entry table of 2-bit counters and a 64-entry branch target
+  buffer guess the next PC in IF, for branches and jumps alike. A correct guess costs nothing
+- **Flush** — EX checks every guess, and squashes 2 wrong-path instructions when the direction
+  or the target was wrong
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what's left and in what order.
 
@@ -73,7 +81,7 @@ iverilog -g2012 -I include -s Core_tb -o core_tb \
   ./include/core_pkg.sv ./testbench/core_tb.sv \
   Core.sv Fetch.sv Instr_Mem.sv IF_Stage.sv ID_Stage.sv Stall_Control.sv \
   ALU.sv EX_Stage.sv FWD_Control.sv DRAM.sv DFlipFlop.sv Register_File.sv \
-  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv
+  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv Branch_Predictor.sv
 vvp core_tb
 ```
 
@@ -128,6 +136,7 @@ gtkwave Core_Simulation.vcd
 ├── ID_Stage.sv             decode stage + register file + ID/EX buffer
 ├── EX_Stage.sv             execute stage + forwarding muxes + EX/MEM buffer
 ├── Comparator.sv           branch comparison unit (instantiated in EX)
+├── Branch_Predictor.sv     2-bit predictor + branch target buffer (instantiated in IF)
 ├── Mem_Stage.sv            memory stage (LSU) + MEM/WB buffer
 ├── WB_Stage.sv             write-back result mux
 ├── ...                     supporting units (see docs/ARCHITECTURE.md)

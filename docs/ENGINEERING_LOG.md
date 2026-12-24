@@ -7,6 +7,84 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-24 — 2-bit branch predictor + BTB: CPI 1.564 → 1.216
+
+**Added** `Branch_Predictor.sv`: 256 two-bit counters (BHT) and a 64-entry branch target buffer.
+IF follows its guess, the guess travels with the instruction, and EX checks it.
+
+### Result
+
+| program | CPI before | CPI after | branches guessed wrong |
+|---|---|---|---|
+| array_sum | 1.490 | 1.016 | 2 of 64 |
+| bubble_sort | 1.661 | 1.308 | 233 of 1085 |
+| fib (recursive) | 1.477 | 1.214 | 231 of 465 |
+| linked_list | 1.490 | 1.016 | 2 of 64 |
+| sieve | 1.627 | 1.138 | 70 of 763 |
+| **all** | **1.564** | **1.216** | **538 of 2441** |
+
+17304 cycles became 13446, 22.3% fewer, and 27.9% fewer than the original baseline. The model had
+predicted 1.216. 78% of branches and 69% of jumps are guessed right.
+
+Two weak spots remain. `bubble_sort`'s "should I swap?" branch depends on random data. `fib` returns
+to different callers, and the BTB remembers only the last one: 292 of its 930 jumps are wrong.
+
+`core_tb` passes 170/170 and riscv-tests 41/41.
+
+### Decisions
+
+- **Two separate tables.** The BTB says *where* an instruction goes, the BHT says *whether* it
+  will. They can be different sizes, and gshare would change only the BHT index.
+- **Look up every PC.** IF has not decoded the instruction, so it cannot know it is a branch. A BTB
+  hit is what tells it.
+- **The BTB has tags, the BHT does not.** Without the tag, an ordinary instruction that shares a
+  row would be guessed as a jump. A shared counter can only make a branch's guess less accurate.
+- **Jumps skip the counter.** They are always taken, and only branches train the counters.
+- **Only taken instructions enter the BTB.** A miss already means `PC + 4`, which is the right guess
+  for a branch that is not taken.
+- **Train on the real result, from EX.** Training on the guess would only reinforce it.
+- **The guess travels down the pipeline.** By the time EX checks it, IF is guessing about another
+  instruction.
+- **`taken_op` and `flush_en` are now separate.** "It jumped" and "the guess was wrong" were the
+  same question before. Likewise `actual_target` and `next_PC_addr_op`: when a branch was guessed
+  taken and was not, fetch must go to that branch's own `PC + 4`.
+- **The `ALU_RESULT` case in IF was removed.** It redirected on any jump in EX, so a correctly
+  guessed jump would have redirected twice.
+- **Built in steps.** First the module alone, checked against a separate model over 200,000 random
+  steps. Then the check in EX with the guess fixed at "not taken", which left CPI at exactly 1.564.
+  Only then the real guess.
+
+### Bugs along the way
+
+- **BTB lookup:** a hit also required `btb_is_branch`, so jumps would never have hit.
+- **Counter training:** it used the instruction in IF (`lookup_` signals) and its guess, not the
+  instruction in EX and its result. A later version wrote the right row but still read the wrong
+  one, which compiles and is sometimes correct.
+- **BTB write:** jumps were first stored with `btb_is_branch` = 1, which sends them to a counter
+  that jumps never train.
+- **`flush_en`:** the two mistakes were joined with `&&` instead of `||`, so a wrong direction alone
+  did not reliably flush. That would have given wrong results, not just lost cycles.
+- **`Next_PC`:** the guess was first placed inside the old `pc_mux_ip` case. That signal describes
+  the instruction in EX, so the guess for the one in IF was sometimes ignored but still recorded
+  as followed.
+- **Widths and names:** 32-bit ports declared as 1 bit, and an `assign` to a misspelled name.
+  Verilog accepts both silently, the second by creating a new 1-bit wire.
+
+### Tests
+
+Phases 1–7 caught only 4 of 17 bugs injected into copies of the predictor and its wiring, because
+EX repairs a wrong guess and the results still come out right. Phase 8 (23 checks) also counts
+flushes, and catches all 17. Its first version missed two, a counter that wraps below 0 and a
+predictor that ignores its counters, so a branch that stops being taken was added.
+
+### CPI harness
+
+`taken` used to be counted from flushes, which now means wrong guesses. It reads the real outcome,
+and wrong branch and jump guesses are reported separately. New calibration program
+`cal_predict`: a 10-pass loop, by hand 30 instructions + 2 wrong guesses × 2 = 34 cycles.
+
+---
+
 ## 2026-12-23 — Register file write-through: CPI 1.686 → 1.564
 
 **Changed** `Register_File.sv` to return a value in the same cycle it is written, and removed the

@@ -117,6 +117,19 @@ module Core (
 	//Flush signal propogated to relevant modules
 	logic flush_en;
 
+	// Branch predictor: the guess, carried from IF to EX alongside its instruction
+	logic id_pred_taken;                                                     //guess for the instr now in ID
+	logic [31:0] id_pred_target;
+	logic ex_pred_taken;                                                     //guess for the instr now in EX, which checks it
+	logic [31:0] ex_pred_target;
+
+	// Branch predictor: the real result, sent from EX back to the predictor in IF
+	logic update_en;                                                         //a branch or jump is in EX
+	logic update_is_branch;
+	logic update_taken;
+	logic [31:0] update_pc;
+	logic [31:0] update_target;
+
 	IF_Stage InstructionFetch_Module (
 		// General Inputs
 		.clock(clock),
@@ -133,10 +146,19 @@ module Core (
 		.alu_result_ip(alu_next_pc_addr),
 		.alu_result_valid_ip(alu_next_pc_addr_valid),
 
+		// Inputs from EX to train the branch predictor
+		.update_en_ip(update_en),
+		.update_is_branch_ip(update_is_branch),
+		.update_taken_ip(update_taken),
+		.update_pc_ip(update_pc),
+		.update_target_ip(update_target),
+
 		// Outputs to Decode
 		.instr_valid_op(instr_mem_valid),
 		.instr_data_op(instr_mem_data),
-		.instr_pc_addr_op(if_instr_pc_addr)
+		.instr_pc_addr_op(if_instr_pc_addr),
+		.pred_taken_op(id_pred_taken),
+		.pred_target_op(id_pred_target)
 	);
 
 	ID_Stage InstructionDecode_Module (
@@ -165,6 +187,12 @@ module Core (
 		.alu_operand_b_ex_op(alu_operand_b),
 		.comparator_en_op(comparator_en),
 		.comparator_func_op(comparator_func),
+
+		// Branch guess, passed through from IF to EX
+		.pred_taken_ip(id_pred_taken),
+		.pred_target_ip(id_pred_target),
+		.pred_taken_op(ex_pred_taken),
+		.pred_target_op(ex_pred_target),
 
 		// Pass through writeback signal
 		.write_reg_addr_op(id_write_addr_reg_op),
@@ -267,11 +295,18 @@ module Core (
 		.alu_result_op(ex_alu_result_pt),
 		.alu_valid_op(ex_alu_result_valid_pt),
 
-		// Outputs to forward to Fetch for Flush Control
-		// Placeholder: always guess "not taken" until the predictor is connected
-		.pred_taken_ip(1'b0),
-		.pred_target_ip(32'b0),
+		// Branch guess to check against the real result
+		.pred_taken_ip(ex_pred_taken),
+		.pred_target_ip(ex_pred_target),
 
+		// Real result, back to the branch predictor in IF
+		.update_en_op(update_en),
+		.update_is_branch_op(update_is_branch),
+		.update_taken_op(update_taken),
+		.update_pc_op(update_pc),
+		.update_target_op(update_target),
+
+		// Outputs to forward to Fetch for Flush Control
 		.next_PC_addr_op(alu_next_pc_addr),
 		.next_PC_addr_valid_op(alu_next_pc_addr_valid),
 
