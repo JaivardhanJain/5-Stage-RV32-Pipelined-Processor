@@ -22,11 +22,26 @@ module Flush_Control (
 
   input pc_mux pc_mux_ip,
 
-  output logic flush_en
+  // The guess made in IF, and the real target worked out in EX
+  input logic pred_taken_ip,            // 1 = IF guessed taken
+  input logic [31:0] pred_target_ip,    // where IF guessed it goes
+  input logic [31:0] target_ip,         // where it really goes
+
+  output logic taken_op,                // did this instruction really jump?
+  output logic flush_en                 // was the guess wrong?
 );
   wire branch_taken;
 
   assign branch_taken = comparator_valid && branch_res;
-  assign flush_en = (((pc_mux_ip === ALU_RESULT) && alu_valid) || ((pc_mux_ip === BRANCH_RESULT) && branch_taken)) && ~reset;
+  assign taken_op = (((pc_mux_ip === ALU_RESULT) && alu_valid) || ((pc_mux_ip === BRANCH_RESULT) && branch_taken)) && ~reset;
+
+  // Flush only when IF's guess was wrong. EITHER mistake alone is enough:
+  //   - wrong direction: guessed taken but it did not jump, or the reverse
+  //   - wrong place:     it jumped, but not to the guessed target. JALR can do
+  //                      this, since a function returns to different callers.
+  // The target only matters if it jumped (taken_op): an ADD has no target, so
+  // comparing targets for it could cause a false flush.
+  // A correct guess flushes nothing, which is where the predictor saves cycles.
+  assign flush_en = (taken_op && (target_ip != pred_target_ip)) || (taken_op != pred_taken_ip) && ~reset;
 
 endmodule

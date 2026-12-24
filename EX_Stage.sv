@@ -51,6 +51,11 @@ module EX_Stage (
   input pc_mux pc_mux_ip,
   input logic [31:0] pc_branch_offset_ip,
 
+  // The guess IF made for THIS instruction, carried down the pipeline with it.
+  // EX is the first stage that knows the real answer, so the check happens here.
+  input logic pred_taken_ip,                        // 1 = IF guessed it would jump
+  input logic [31:0] pred_target_ip,                // where IF guessed it goes
+
   // Outputs of Pass-Through Signals to Memory
   output logic lsu_enable_pt_op,
   output load_store_func_code ex_lsu_operator_pt_op,
@@ -84,28 +89,42 @@ module EX_Stage (
   logic comparator_res;
   logic comparator_res_valid;
 
+  // What this instruction really did, to compare against the guess
+  logic taken;                    // did it really jump? From Flush_Control
+  logic [31:0] actual_target;     // where it goes if it jumps
+
   logic [31:0] mem_wdata;
 
-  // For JAL Instruction to give new PC Address
+  // Where a jump or branch goes IF it is taken. This used to drive next_PC_addr_op
+  // directly. It is separate now because, with a predictor, the target and the PC
+  // that fetch must be sent to are not always the same (see below).
   always @(*) begin
     next_PC_addr_valid_op = 0;
-    next_PC_addr_op = 0;
+    actual_target = 0;
 
     case (pc_mux_ip) 
       ALU_RESULT: begin
         next_PC_addr_valid_op = alu_valid;
-        next_PC_addr_op = {alu_result[31:1], 1'b0};
+        actual_target = {alu_result[31:1], 1'b0};
       end
       BRANCH_RESULT: begin
         next_PC_addr_valid_op = comparator_res_valid;
-        next_PC_addr_op = ex_pc_addr_pt_ip + pc_branch_offset_ip;
+        actual_target = ex_pc_addr_pt_ip + pc_branch_offset_ip;
       end
       default begin
         next_PC_addr_valid_op = 0;
-        next_PC_addr_op = 0;
+        actual_target = 0;
       end
     endcase
   end
+
+  // Where fetch must go if the guess was wrong. Only used when flush_en_op is 1.
+  //   jumped:       the real target.
+  //   did not jump: IF guessed taken and left for the target, so bring it back to
+  //                 the instruction right after this one. That is THIS
+  //                 instruction's PC + 4, not the PC now in IF, which is already
+  //                 on the wrong path.
+  assign next_PC_addr_op = taken ? actual_target : ex_pc_addr_pt_ip + 4;
 
 
   // EX-MEM Pipeline Buffer
@@ -162,6 +181,12 @@ module EX_Stage (
     .branch_res(comparator_res),
     .pc_mux_ip(pc_mux_ip),
 
+    // The guess and the real target, so it flushes only on a wrong guess
+    .pred_taken_ip(pred_taken_ip),
+    .pred_target_ip(pred_target_ip),
+    .target_ip(actual_target),
+
+    .taken_op(taken),
     .flush_en(flush_en_op)
   );
 

@@ -268,6 +268,10 @@ module Core (
 		.alu_valid_op(ex_alu_result_valid_pt),
 
 		// Outputs to forward to Fetch for Flush Control
+		// Placeholder: always guess "not taken" until the predictor is connected
+		.pred_taken_ip(1'b0),
+		.pred_target_ip(32'b0),
+
 		.next_PC_addr_op(alu_next_pc_addr),
 		.next_PC_addr_valid_op(alu_next_pc_addr_valid),
 
