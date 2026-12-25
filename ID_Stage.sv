@@ -199,6 +199,12 @@ module ID_Stage (
           10'b0000_000_001: alu_operator = ALU_SLL; //SLL
           10'b0000_000_101: alu_operator = ALU_SRL; //SRL
           10'b0100_000_101: alu_operator = ALU_SRA; //SRA
+
+          // M extension: funct7 = 0000001 (the first two groups of bits), funct3 picks the operation
+          10'b0000_001_000: alu_operator = ALU_MUL;    // MUL:    lower 32 bits of rs1 * rs2
+          10'b0000_001_001: alu_operator = ALU_MULH;   // MULH:   upper 32 bits, both signed
+          10'b0000_001_010: alu_operator = ALU_MULHSU; // MULHSU: upper 32 bits, rs1 signed, rs2 unsigned
+          10'b0000_001_011: alu_operator = ALU_MULHU;  // MULHU:  upper 32 bits, both unsigned
         endcase
       end
 

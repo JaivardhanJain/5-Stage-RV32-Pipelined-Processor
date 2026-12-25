@@ -121,7 +121,15 @@ package CORE_PKG;
     ALU_SLTS  = 7'b0000010,
     ALU_SLTU  = 7'b0000011,
     ALU_SLETS = 7'b0000110,
-    ALU_SLETU = 7'b0000111
+    ALU_SLETU = 7'b0000111,
+
+    // M extension: multiply. A 32 x 32 multiply gives a 64-bit product, but a register
+    // holds 32 bits, so MUL returns the lower half and the MULH group the upper half.
+    // Signedness changes only the upper half, which is why MUL needs just one version.
+    ALU_MUL    = 7'b1000000,  // product[31:0]
+    ALU_MULH   = 7'b1000001,  // product[63:32], signed rs1   x signed rs2
+    ALU_MULHSU = 7'b1000010,  // product[63:32], signed rs1   x unsigned rs2
+    ALU_MULHU  = 7'b1000011   // product[63:32], unsigned rs1 x unsigned rs2
   } alu_opcode_e;
 
   typedef enum {

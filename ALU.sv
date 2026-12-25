@@ -29,6 +29,16 @@ module ALU (
   output logic alu_valid_op                 // ALU execution result validity
 );
 
+  // One 33 x 33 signed multiplier does all four multiplies. The extra top bit is a copy
+  // of bit 31 if the instruction treats that operand as signed, and 0 if unsigned, so
+  // an unsigned operand can never look negative.
+  logic signed [32:0] mul_a, mul_b;
+  logic signed [65:0] mul_result;
+
+  assign mul_a = {(alu_operator_ip == ALU_MULH || alu_operator_ip == ALU_MULHSU) && alu_operand_a_ip[31], alu_operand_a_ip};
+  assign mul_b = {(alu_operator_ip == ALU_MULH) && alu_operand_b_ip[31], alu_operand_b_ip};
+  assign mul_result = mul_a * mul_b;
+
   always_comb begin
     case(alu_operator_ip) 
       ALU_ADD: begin
@@ -69,6 +79,14 @@ module ALU (
       end
       ALU_SRA: begin
         alu_result_op = $signed(alu_operand_a_ip) >>> alu_operand_b_ip[4:0];
+        alu_valid_op = 1;
+      end
+      ALU_MUL: begin
+        alu_result_op = mul_result[31:0];     // lower half: the same for signed and unsigned
+        alu_valid_op = 1;
+      end
+      ALU_MULH, ALU_MULHSU, ALU_MULHU: begin
+        alu_result_op = mul_result[63:32];    // upper half: mul_a and mul_b already handle the signs
         alu_valid_op = 1;
       end
 
