@@ -1,7 +1,7 @@
 # Project instructions
 
-A 5-stage pipelined RISC-V processor in SystemVerilog, being extended from a 6-instruction
-course subset toward full RV32IM with dynamic branch prediction.
+A 5-stage pipelined RV32IM processor in SystemVerilog with dynamic branch prediction, extended
+from a 6-instruction course subset. The next goal is an SoC on a ZedBoard.
 
 **Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before making changes.** It documents
 every file, the pipeline structure, the signal naming convention, and the hazard mechanisms.
@@ -35,7 +35,8 @@ iverilog -g2012 -I include -s Core_tb -o core_tb \
   ./include/core_pkg.sv ./testbench/core_tb.sv \
   Core.sv Fetch.sv Instr_Mem.sv IF_Stage.sv ID_Stage.sv Stall_Control.sv \
   ALU.sv EX_Stage.sv FWD_Control.sv DRAM.sv DFlipFlop.sv Register_File.sv \
-  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv Branch_Predictor.sv
+  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv Branch_Predictor.sv \
+  Divider.sv
 vvp core_tb
 ```
 
@@ -52,6 +53,8 @@ README). They and `core_tb` catch different bugs, so both must pass.
 
 ## Conventions that will trip you up
 
+- **Start every program with a NOP.** The instruction at address 0 is never executed after reset
+  (ARCHITECTURE §6).
 - **Signal prefixes name the pipeline buffer a signal exits, not the stage the instruction is
   in.** `id_write_addr_reg_op` is the ID/EX buffer output — the destination register of the
   instruction now in **EX**. Full table in `ARCHITECTURE.md §3`.

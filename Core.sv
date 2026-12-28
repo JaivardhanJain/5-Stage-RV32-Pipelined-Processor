@@ -113,6 +113,8 @@ module Core (
 
 	// Stall signal propogated to relevant modules
 	logic stall;
+	// Checks for if a divide is going on
+	logic div_busy;
 	
 	//Flush signal propogated to relevant modules
 	logic flush_en;
@@ -143,7 +145,7 @@ module Core (
 
 		// Inputs from Decode
 		.pc_mux_ip(pc_mux_select),
-		.stall_ip(stall),
+		.stall_ip(stall | div_busy),
 
 		// Inputs from EX of possible new PC 
 		.alu_result_ip(alu_next_pc_addr),
@@ -174,6 +176,7 @@ module Core (
 		.pc4(next_instr_addr),
 		
 		.flush_en(flush_en),
+		.div_busy_ip(div_busy),                                              //hold ID/EX, so the divide stays in EX
 
 		// Inputs from MEM
 		.instr_data_valid_ip(instr_mem_valid),
@@ -322,7 +325,10 @@ module Core (
 		.ex_wb_mux_op(ex_wb_mux_pt),
 		.ex_pc_addr_pt_op(ex_instr_pc_addr_pt),
 		.ex_uimmd_pt_op(ex_uimmd_pt),
-		.flush_en_op(flush_en)
+		.flush_en_op(flush_en),
+
+		// 1 while a divide is running. Goes to IF and ID so they hold
+		.div_busy_op(div_busy)
 	);
 
 

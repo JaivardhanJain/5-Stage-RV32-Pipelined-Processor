@@ -282,6 +282,73 @@ module Core_tb;
 		end
 	endtask
 
+	// ============ Phase 9 helpers (multiply and divide) ===========
+	localparam [2:0] MUL = 3'b000, MULH = 3'b001, MULHSU = 3'b010, MULHU = 3'b011,
+	                 DIV = 3'b100, DIVU = 3'b101, REM    = 3'b110, REMU  = 3'b111;
+
+	function [31:0] enc_m(input [2:0] f3, input [4:0] rd, input [4:0] rs1, input [4:0] rs2);
+		enc_m = {7'b0000001, rs2, rs1, f3, rd, 7'h33};
+	endfunction
+	function [31:0] enc_sw(input [4:0] rs2, input [4:0] rs1, input [11:0] imm);
+		enc_sw = {imm[11:5], rs2, rs1, 3'b010, imm[4:0], 7'h23};
+	endfunction
+
+	// Cycles the pipeline was held for a divide. 33 each: 34 in EX, less the one
+	// that every instruction needs.
+	integer div_cycles;
+	always @(posedge clk) begin
+		if (reset) div_cycles <= 0;
+		else if (core_proc.div_busy === 1'b1) div_cycles <= div_cycles + 1;
+	end
+
+	// Writes to x3. An unfinished divide that wrote its register early would be
+	// overwritten by the right answer, so only counting the writes shows it.
+	integer x3_writes;
+	always @(posedge clk) begin
+		if (reset) x3_writes <= 0;
+		else if (core_proc.writeback_data_valid === 1'b1 && core_proc.lsu_write_addr_reg_op == 5'd3)
+			x3_writes <= x3_writes + 1;
+	end
+
+	// All eight instructions on one pair of operands. `expected` lists the results
+	// in funct3 order, MUL first.
+	task m_values(input [31:0] a, input [31:0] b, input [0:7][31:0] expected, input string name);
+		string op [0:7];
+		integer k;
+		begin
+			op[0] = "MUL   "; op[1] = "MULH  "; op[2] = "MULHSU"; op[3] = "MULHU ";
+			op[4] = "DIV   "; op[5] = "DIVU  "; op[6] = "REM   "; op[7] = "REMU  ";
+			begin_program;
+			write_data(32'h200, a);
+			write_data(32'h204, b);
+			write_instr(4, enc_lw(1, 0, 12'h200));
+			write_instr(8, enc_lw(2, 0, 12'h204));
+			for (k = 0; k < 8; k = k + 1) write_instr(32 + 4*k, enc_m(k[2:0], 5'd10 + k[4:0], 1, 2));
+			run_program(170);
+			for (k = 0; k < 8; k = k + 1) check_val({name, op[k]}, R[10 + k], expected[k]);
+		end
+	endtask
+
+	// 100 / 7, with one operand produced `distance` instructions earlier. The
+	// divide outlives its producer, so it must keep the forwarded value.
+	task div_operand(input logic from_load, input int distance, input logic on_rs2);
+		string name;
+		logic [31:0] value;
+		begin
+			begin_program;
+			value = on_rs2 ? 32'd7 : 32'd100;
+			write_data(32'h200, value);
+			write_instr(4,  enc_addi(5, 0, 3));                         // stale value
+			write_instr(8,  enc_addi(6, 0, on_rs2 ? 12'd100 : 12'd7));  // the other operand
+			write_instr(32, from_load ? enc_lw(5, 0, 12'h200) : enc_addi(5, 0, value[11:0]));
+			write_instr(32 + 4*distance, on_rs2 ? enc_m(DIV, 7, 6, 5) : enc_m(DIV, 7, 5, 6));
+			write_instr(36 + 4*distance, enc_addi(8, 8, 1));            // must run exactly once
+			run_program(60);
+			$sformat(name, "%s d%0d %s", from_load ? "lw  " : "addi", distance, on_rs2 ? "rs2" : "rs1");
+			check_val(name, {R[7][15:0], R[8][15:0]}, {16'd14, 16'd1});
+		end
+	endtask
+
 	integer i;
 	initial
 	begin
@@ -921,6 +988,102 @@ module Core_tb;
 		run_program(90);
 		check_val("alias      run    ", {R[6][15:0], R[7][15:0]}, 32'h00010001);
 		check_flushes("alias     ", 3);
+
+		// ---- phase 9: multiply and divide, one freshly reset program per case ----
+		$display("");
+		$display("=========== MULTIPLY AND DIVIDE TEST RESULTS ===========");
+		$display("  --- values ---");
+		m_values(32'hFFFFFFF9, 32'h00000002, {32'hFFFFFFF2, 32'hFFFFFFFF, 32'hFFFFFFFF, 32'h00000001, 32'hFFFFFFFD, 32'h7FFFFFFC, 32'hFFFFFFFF, 32'h00000001}, "-7, 2      ");
+		m_values(32'h00000007, 32'hFFFFFFFE, {32'hFFFFFFF2, 32'hFFFFFFFF, 32'h00000006, 32'h00000006, 32'hFFFFFFFD, 32'h00000000, 32'h00000001, 32'h00000007}, "7, -2      ");
+		m_values(32'h80000000, 32'hFFFFFFFF, {32'h80000000, 32'h00000000, 32'h80000000, 32'h7FFFFFFF, 32'h80000000, 32'h00000000, 32'h00000000, 32'h80000000}, "min, -1    ");
+		m_values(32'hFFFFFFF9, 32'h00000000, {32'h00000000, 32'h00000000, 32'h00000000, 32'h00000000, 32'hFFFFFFFF, 32'hFFFFFFFF, 32'hFFFFFFF9, 32'hFFFFFFF9}, "-7, 0      ");
+		m_values(32'h00BC614E, 32'hDEADBEEF, {32'hE5CCBBD2, 32'hFFE77AED, 32'h00A3DC3B, 32'h00A3DC3B, 32'h00000000, 32'h00000000, 32'h00BC614E, 32'h00BC614E}, "mixed      ");
+		m_values(32'hFFFFFFFE, 32'h00000003, {32'hFFFFFFFA, 32'hFFFFFFFF, 32'hFFFFFFFF, 32'h00000002, 32'h00000000, 32'h55555554, 32'hFFFFFFFE, 32'h00000002}, "big, 3     ");
+		m_values(32'h00000006, 32'h00000006, {32'h00000024, 32'h00000000, 32'h00000000, 32'h00000000, 32'h00000001, 32'h00000001, 32'h00000000, 32'h00000000}, "equal      ");
+
+		$display("  --- operands forwarded into a divide ---");
+		for (i = 1; i <= 3; i = i + 1) begin
+			div_operand(1'b0, i, 1'b0);
+			div_operand(1'b0, i, 1'b1);
+			div_operand(1'b1, i, 1'b0);
+			div_operand(1'b1, i, 1'b1);
+		end
+
+		$display("  --- the instructions around a divide ---");
+		// Each x20-x22 counter must end at 1: nothing lost, nothing run twice.
+		begin_program;
+		write_instr(4,  enc_addi(1, 0, 100));
+		write_instr(8,  enc_addi(2, 0, 7));
+		write_instr(32, enc_addi(20, 20, 1));
+		write_instr(36, enc_m(DIV, 3, 1, 2));                 // 14
+		write_instr(40, enc_add(4, 3, 3));                    // 28, one after
+		write_instr(44, enc_add(5, 3, 1));                    // 114, two after
+		write_instr(48, enc_add(6, 3, 2));                    // 21, three after
+		write_instr(52, enc_addi(21, 21, 1));
+		write_instr(56, enc_addi(22, 22, 1));
+		run_program(70);
+		check_val("div        result ", R[3], 32'd14);
+		check_val("div        users  ", {R[4][7:0], R[5][7:0], R[6][7:0]}, {8'd28, 8'd114, 8'd21});
+		check_val("div        once   ", {R[20][7:0], R[21][7:0], R[22][7:0]}, 24'h010101);
+		check_val("div        held   ", div_cycles, 32'd33);
+		check_val("div        writes ", x3_writes, 32'd1);
+
+		// Each divide needs the one before it: 1000 / 7 = 142, 142 % 9 = 7,
+		// 1000 / 7 = 142 again, now with rd = rs1.
+		begin_program;
+		write_instr(4,  enc_addi(1, 0, 1000));
+		write_instr(8,  enc_addi(2, 0, 7));
+		write_instr(12, enc_addi(3, 0, 9));
+		write_instr(32, enc_m(DIV, 4, 1, 2));
+		write_instr(36, enc_m(REM, 5, 4, 3));
+		write_instr(40, enc_m(DIVU, 1, 1, 5));
+		write_instr(44, enc_m(MUL, 6, 1, 5));                 // 142 * 7 = 994
+		run_program(130);
+		check_val("chain      results", {R[4][7:0], R[5][7:0], R[1][7:0]}, {8'd142, 8'd7, 8'd142});
+		check_val("chain      mul    ", R[6], 32'd994);
+		check_val("chain      held   ", div_cycles, 32'd99);
+
+		// Store data, a store's base, a load's base and a branch, all from a divide.
+		begin_program;
+		write_data(32'h208, 32'h0000600D);
+		write_instr(4,  enc_addi(1, 0, 12'h410));             // / 2 = 0x208
+		write_instr(8,  enc_addi(2, 0, 2));
+		write_instr(32, enc_m(DIV, 3, 1, 2));
+		write_instr(36, enc_lw(4, 3, 0));                     // base from the divide
+		write_instr(40, enc_m(DIV, 5, 1, 2));
+		write_instr(44, enc_sw(5, 5, 4));                     // base and data from the divide
+		write_instr(48, enc_lw(6, 0, 12'h20C));
+		write_instr(52, enc_m(REM, 7, 1, 2));                 // 0
+		place_branch(56, BEQ, 7, 0);
+		run_program(140);
+		check_val("div        lw base", R[4], 32'h0000600D);
+		check_val("div        sw     ", R[6], 32'h00000208);
+		check_branch("div to beq", 1'b1);
+
+		// Multiply results are ready like an ADD's: no stall, even straight after a load.
+		begin_program;
+		write_data(32'h200, 32'd6);
+		write_instr(4,  enc_addi(2, 0, 7));
+		write_instr(32, enc_lw(1, 0, 12'h200));
+		write_instr(36, enc_m(MUL, 3, 1, 2));                 // 42
+		write_instr(40, enc_m(MUL, 4, 3, 3));                 // 1764
+		write_instr(44, enc_sw(4, 0, 12'h204));
+		write_instr(48, enc_lw(5, 0, 12'h204));
+		run_program(30);
+		check_val("mul        chain  ", {R[3][15:0], R[4][15:0]}, {16'd42, 16'd1764});
+		check_val("mul        sw     ", R[5], 32'd1764);
+
+		$display("  --- a divide on the wrong path never starts ---");
+		begin_program;
+		write_instr(4,  enc_addi(1, 0, 100));
+		write_instr(8,  enc_addi(2, 0, 7));
+		write_instr(32, enc_branch(BEQ, 0, 0, 13'd12));
+		write_instr(36, enc_m(DIV, 3, 1, 2));                 // skipped
+		write_instr(40, enc_m(DIV, 4, 1, 2));                 // skipped
+		write_instr(44, enc_addi(5, 5, 1));
+		run_program(60);
+		check_val("wrong path result ", {R[3][7:0], R[4][7:0], R[5][7:0]}, 24'h000001);
+		check_val("wrong path held   ", div_cycles, 32'd0);
 		$display("===============================================");
 
 		if (errors == 0)

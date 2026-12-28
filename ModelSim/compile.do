@@ -17,3 +17,4 @@ vlog -reportprogress 300 -work work {../WB_Stage.sv}
 vlog -reportprogress 300 -work work {../Flush_Control.sv}
 vlog -reportprogress 300 -work work {../Comparator.sv}
 vlog -reportprogress 300 -work work {../Branch_Predictor.sv}
+vlog -reportprogress 300 -work work {../Divider.sv}

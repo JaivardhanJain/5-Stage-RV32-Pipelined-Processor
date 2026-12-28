@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Build and run the official riscv-tests rv32ui programs on this core.
+"""Build and run the official riscv-tests rv32ui and rv32um programs on this core.
 
     python tests/riscv/run.py            run everything
     python tests/riscv/run.py add jalr   run some
@@ -25,7 +25,9 @@ SKIP = {
 SOURCES = """include/core_pkg.sv tests/riscv/riscv_tb.sv Core.sv Fetch.sv Instr_Mem.sv
     IF_Stage.sv ID_Stage.sv Stall_Control.sv ALU.sv EX_Stage.sv FWD_Control.sv DRAM.sv
     DFlipFlop.sv Register_File.sv Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv
-    Branch_Predictor.sv""".split()
+    Branch_Predictor.sv Divider.sv""".split()
+# Each suite may only use what it needs, so the assembler rejects anything else.
+SUITES = {"rv32ui": "rv32i", "rv32um": "rv32im"}
 
 def tool(name):
     for ext in (".exe", ""):
@@ -39,15 +41,19 @@ def run(cmd, cwd=None):
     if r.returncode: raise RuntimeError("%s\n%s" % (os.path.basename(cmd[0]), r.stdout.strip()))
     return r.stdout
 
+def tests():
+    """Every program's name, and the suite it belongs to."""
+    return {f[:-2]: s for s in SUITES for f in os.listdir(os.path.join(SUITE, s)) if f.endswith(".S")}
+
 def one(name):
+    suite = tests()[name]
     out = lambda ext: os.path.join(BUILD, name + ext)
     try:
         run([tool("gcc"), "-E", "-P", "-undef", "-nostdinc", "-x", "assembler-with-cpp",
              "-D__riscv_xlen=32", "-D__ASSEMBLY__=1", "-I", HERE,
              "-I", os.path.join(SUITE, "macros", "scalar"),
-             os.path.join(SUITE, "rv32ui", name + ".S"), "-o", out(".s")])
-        # -march=rv32i makes the assembler reject anything the core lacks
-        run([tool(PRE + "as"), "-march=rv32i", "-mabi=ilp32", out(".s"), "-o", out(".o")])
+             os.path.join(SUITE, suite, name + ".S"), "-o", out(".s")])
+        run([tool(PRE + "as"), "-march=" + SUITES[suite], "-mabi=ilp32", out(".s"), "-o", out(".o")])
         run([tool(PRE + "ld"), "-m", "elf32lriscv", "--no-relax", "-T", os.path.join(HERE, "link.ld"),
              out(".o"), "-o", out(".elf")])
         run([tool(PRE + "objcopy"), "-O", "binary", out(".elf"), out(".bin")])
@@ -62,7 +68,8 @@ def one(name):
 def main():
     if not os.path.isdir(SUITE): sys.exit("missing " + SUITE)
     os.makedirs(BUILD, exist_ok=True)
-    every = sorted(f[:-2] for f in os.listdir(os.path.join(SUITE, "rv32ui")) if f.endswith(".S"))
+    suite_of = tests()
+    every = sorted(suite_of, key=lambda n: (suite_of[n], n))
     names = sys.argv[1:] or [n for n in every if n not in SKIP]
     unknown = [n for n in names if n not in every]
     if unknown: sys.exit("unknown test: " + ", ".join(unknown))

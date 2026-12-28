@@ -7,6 +7,62 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-28 — M extension: the core is RV32IM
+
+**Added** `MUL`, `MULH`, `MULHSU` and `MULHU` in the ALU (2026-12-26), then `Divider.sv` for `DIV`,
+`DIVU`, `REM` and `REMU`, with a stall that holds IF, ID and EX until a divide finishes.
+
+### Result
+
+| test | result |
+|---|---|
+| riscv-tests | 49/49: 41 rv32ui + 8 rv32um |
+| `core_tb` | 257/257, up from 174 |
+| 40 random programs mixing divides with loads, stores, multiplies and branches | all match a model |
+| CPI benchmarks | 1.177, unchanged: they contain no multiplies or divides |
+
+### Decisions
+
+- **One 33 × 33 signed multiplier for all four multiplies.** The extra top bit makes signed and
+  unsigned operands look the same to it. Written as `*`, so that synthesis can use DSP blocks.
+- **Multiply in one cycle for now.** It needs no new hazard logic. It is on the slowest path, so it may
+  be split across EX and MEM once synthesis can measure the gain.
+- **A restoring divider, one bit per cycle.** Divides are rare, so small matters more than fast.
+- **A separate `div_busy`, not the existing `stall`.** The load-use stall puts a bubble in EX, which
+  would erase the divide.
+- **The divider has its own saved copy of the operands**, because their producers leave the pipeline
+  while it runs.
+
+### Bugs along the way
+
+- **The new dividend bit went in at the top.** `{quotient[31], remainder}` never shifts the remainder.
+  Both orders are 33 bits, so it compiled without a warning.
+- **The multiply result never left the ALU.** It was written to `mul_result` and not `alu_result_op`, from
+  the operands without their sign bits.
+- **Smaller ones the compiler caught:** port list punctuation, a missing `;` after the divider, and a
+  `? :` with no middle value.
+
+### Found by the random programs
+
+**The instruction at address 0 is skipped after reset**, and always was. The official tests and
+`core_tb` both start with a NOP, which hid it. Left for the move to block RAM, and recorded under
+Known limitations.
+
+### Tests
+
+Phase 9 has 83 checks: seven operand pairs through all eight instructions, forwarding into a divide at
+distances 1 to 3, the instructions around a divide, and a divide on the wrong path. It also checks
+that each divide holds the pipeline for exactly 33 cycles.
+
+30 bugs were injected into copies of the design. The first version of phase 9 caught 27. The other
+three let an unfinished divide write its register early:
+
+- The right answer overwrites the early ones, so no value check can see it. Counting the writes does.
+- Two of the three are harmless alone. `alu_valid` and `NO_WRITEBACK` each block the early write, so it
+  only happens when both are removed.
+
+---
+
 ## 2026-12-25 — gshare: CPI 1.216 → 1.177
 
 **Changed** the BHT row from `pc[9:2]` to `pc[9:2] ^ ghr`, where `ghr` holds the results of the last 8

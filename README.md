@@ -5,20 +5,19 @@ processor, with full hazard handling: data forwarding, register file write-throu
 load-use stalling, and control-flow flushing.
 
 The core began as a course assignment (Georgia Tech ECE 3058, Lab 2 — a 6-instruction
-subset) and is being extended into a complete RV32I implementation, then RV32IM with
-dynamic branch prediction.
+subset) and has been extended into an RV32IM core with dynamic branch prediction.
 
 ---
 
 ## Current status
 
-**All 37 RV32I computational, memory and control-flow instructions are implemented**, datapath
-and hazard handling alike. `FENCE` executes as a NOP; `ECALL` and `EBREAK` are deliberately
+**All 37 RV32I computational, memory and control-flow instructions and all 8 M-extension
+instructions are implemented**, datapath and hazard handling alike. `FENCE` executes as a NOP; `ECALL` and `EBREAK` are deliberately
 deferred. Verified in simulation two ways:
 
-- a **174-check self-checking testbench** aimed at this pipeline's hazards
+- a **257-check self-checking testbench** aimed at this pipeline's hazards
 - the official **[riscv-tests](https://github.com/riscv-software-src/riscv-tests) rv32ui
-  programs: 41 of 41 run pass**, using a custom environment header in place of the CSR and
+  and rv32um programs: 49 of 49 run pass** (41 + 8), using a custom environment header in place of the CSR and
   `ECALL` setup. Two are skipped: `fence_i` and `ma_data` (misaligned accesses)
 
 The separate `riscv-arch-test` compliance suite has not been run.
@@ -46,6 +45,8 @@ The end goal is an RV32IM SoC on a ZedBoard with a systolic array. See
 | Branches | `BEQ` `BNE` `BLT` `BGE` `BLTU` `BGEU` | ✅ complete, verified |
 | Jumps | `JAL` `JALR` | ✅ complete, verified |
 | Upper-immediate | `LUI` `AUIPC` | ✅ complete, verified |
+| Multiply | `MUL` `MULH` `MULHSU` `MULHU` | ✅ complete, verified |
+| Divide | `DIV` `DIVU` `REM` `REMU` | ✅ complete, verified |
 
 Hazard handling covers every implemented instruction:
 
@@ -64,6 +65,8 @@ Hazard handling covers every implemented instruction:
 - **Branch prediction** — a gshare predictor (256 two-bit counters, 8 bits of branch history)
   and a 64-entry branch target buffer guess the next PC in IF, for branches and jumps alike.
   A correct guess costs nothing
+- **Divide stall** — a divide spends 34 cycles in EX. IF, ID and EX hold while the instructions
+  ahead of it finish
 - **Flush** — EX checks every guess, and squashes 2 wrong-path instructions when the direction
   or the target was wrong
 
@@ -83,7 +86,8 @@ iverilog -g2012 -I include -s Core_tb -o core_tb \
   ./include/core_pkg.sv ./testbench/core_tb.sv \
   Core.sv Fetch.sv Instr_Mem.sv IF_Stage.sv ID_Stage.sv Stall_Control.sv \
   ALU.sv EX_Stage.sv FWD_Control.sv DRAM.sv DFlipFlop.sv Register_File.sv \
-  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv Branch_Predictor.sv
+  Mem_Stage.sv WB_Stage.sv Flush_Control.sv Comparator.sv Branch_Predictor.sv \
+  Divider.sv
 vvp core_tb
 ```
 
@@ -138,6 +142,7 @@ gtkwave Core_Simulation.vcd
 ├── ID_Stage.sv             decode stage + register file + ID/EX buffer
 ├── EX_Stage.sv             execute stage + forwarding muxes + EX/MEM buffer
 ├── Comparator.sv           branch comparison unit (instantiated in EX)
+├── Divider.sv              multi-cycle divider (instantiated in EX)
 ├── Branch_Predictor.sv     gshare predictor + branch target buffer (instantiated in IF)
 ├── Mem_Stage.sv            memory stage (LSU) + MEM/WB buffer
 ├── WB_Stage.sv             write-back result mux
@@ -149,7 +154,7 @@ gtkwave Core_Simulation.vcd
 ├── ModelSim/               ModelSim/Questa scripts (alternative simulator)
 └── docs/
     ├── ARCHITECTURE.md     what every file does and why it exists
-    ├── ROADMAP.md          remaining instructions, grouped by difficulty
+    ├── ROADMAP.md          build order for the SoC, and what is finished
     └── ENGINEERING_LOG.md  dated record of changes, bugs, and decisions
 ```
 
@@ -160,8 +165,8 @@ gtkwave Core_Simulation.vcd
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — file-by-file reference, the pipeline
   diagram, the signal naming convention, and how each hazard mechanism works.
   **Start here** if you're returning to the project after a break.
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** — the remaining RV32I instructions in tiers, plus
-  the longer-term M-extension and branch-prediction phases.
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — the plan from here to the finished SoC, and
+  how the instruction set was built up in tiers.
 - **[docs/ENGINEERING_LOG.md](docs/ENGINEERING_LOG.md)** — running log of what changed,
   what broke, and why decisions were made.
 

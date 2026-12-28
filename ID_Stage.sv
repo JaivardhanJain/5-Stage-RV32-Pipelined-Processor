@@ -24,6 +24,7 @@ module ID_Stage (
 
   // Inputs from Execute
   input logic flush_en,
+  input logic div_busy_ip,
 
   // Inputs from MEM
   input logic instr_data_valid_ip,            // If the instruction sent from MEM to decode is valid
@@ -205,6 +206,10 @@ module ID_Stage (
           10'b0000_001_001: alu_operator = ALU_MULH;   // MULH:   upper 32 bits, both signed
           10'b0000_001_010: alu_operator = ALU_MULHSU; // MULHSU: upper 32 bits, rs1 signed, rs2 unsigned
           10'b0000_001_011: alu_operator = ALU_MULHU;  // MULHU:  upper 32 bits, both unsigned
+          10'b0000_001_100: alu_operator = ALU_DIV;    // DIV:    quotient, signed
+          10'b0000_001_101: alu_operator = ALU_DIVU;   // DIVU:   quotient, unsigned
+          10'b0000_001_110: alu_operator = ALU_REM;    // REM:    remainder, signed
+          10'b0000_001_111: alu_operator = ALU_REMU;   // REMU:   remainder, unsigned
         endcase
       end
 
@@ -393,7 +398,7 @@ module ID_Stage (
       id_pc_addr_pt_op <= 0;
       id_uimmd_pt_op <= 0;
 
-    end else begin
+    end else if (!div_busy_ip) begin
       // Instructions to send to EX Stage
       alu_en_op <= alu_en;
       alu_operator_op <= alu_operator;

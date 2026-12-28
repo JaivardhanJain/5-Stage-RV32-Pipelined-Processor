@@ -86,7 +86,10 @@ module EX_Stage (
   output write_back_mux_selector ex_wb_mux_op,
   output logic [31:0] ex_pc_addr_pt_op,
   output logic [31:0] ex_uimmd_pt_op,
-  output logic flush_en_op
+  output logic flush_en_op,
+
+  // Output to IF and ID, telling them to stall becuase divide is still running
+  output logic div_busy_op
 );
 
   logic [31:0] alu_result;
@@ -102,6 +105,12 @@ module EX_Stage (
   logic [31:0] actual_target;     // where it goes if it jumps
 
   logic [31:0] mem_wdata;
+
+  // Divider flags
+  logic is_div;
+  logic div_done;
+  logic [31:0] div_result;
+
 
   // Where a jump or branch goes IF it is taken. This used to drive next_PC_addr_op
   // directly. It is separate now because, with a predictor, the target and the PC
@@ -140,9 +149,9 @@ module EX_Stage (
     lsu_enable_pt_op        <= lsu_enable_pt_ip;
     ex_lsu_operator_pt_op   <= ex_lsu_operator_pt_ip;
     mem_wdata_pt_op         <= mem_wdata;
-    alu_result_op           <= alu_result;
-    alu_valid_op            <= alu_valid;
-    ex_wb_mux_op            <= ex_wb_mux_ip;
+    alu_result_op           <= is_div ? div_result : alu_result;
+    alu_valid_op            <= is_div ? div_done : alu_valid;
+    ex_wb_mux_op            <= div_busy_op ? NO_WRITEBACK : ex_wb_mux_ip;
     ex_write_reg_addr_pt_op <= ex_write_reg_addr_pt_ip;
     ex_pc_addr_pt_op        <= ex_pc_addr_pt_ip;
     ex_uimmd_pt_op          <= ex_uimmd_pt_ip;
@@ -193,6 +202,12 @@ module EX_Stage (
   // Working it out again could train a different counter from the one that guessed.
   assign update_bht_idx_op   = pred_bht_idx_ip;
 
+  // Divider module flags
+  assign is_div = alu_operator_ip == ALU_DIV || alu_operator_ip == ALU_DIVU 
+                  || alu_operator_ip == ALU_REM || alu_operator_ip == ALU_REMU;
+  
+  assign div_busy_op = is_div && !div_done;
+
   Flush_Control U_FLUSH (
     .reset(reset),
     .alu_valid(alu_valid),
@@ -237,6 +252,18 @@ module EX_Stage (
     // Outputs to Flush Control (step 7.5)
     .comparator_result_op(comparator_res),        // 1 = branch taken
     .comparator_result_valid_op(comparator_res_valid)
+  );
+
+  Divider DividerUnit (
+    .clock(clock),
+    .reset(reset),
+    .start_ip(is_div),
+    .is_signed_ip(!alu_operator_ip[0]),
+    .is_rem_ip(alu_operator_ip[1]),
+    .dividend_ip(alu_operand_a),
+    .divisor_ip(alu_operand_b),
+    .done_op(div_done),
+    .result_op(div_result)
   );
 
 endmodule

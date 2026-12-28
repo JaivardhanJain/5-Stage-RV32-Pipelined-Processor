@@ -16,13 +16,13 @@ One demo and one main number: "X times faster than software on the same core."
 | ~~1~~ | ~~Finish the 2-bit predictor + BTB (Phase C)~~ | ✅ **done** 2026-12-24, CPI 1.564 → 1.216, then 1.177 with gshare | |
 | 2 | Synthesis cleanup and block RAM | synthesizes with no latches, suites still pass | 12–18 |
 | 3 | Basic SoC: address decoder, memory-mapped UART and timer, C firmware | C "hello" prints from the ZedBoard | 23–38 |
-| 4 | M extension (Phase B) | all `rv32um` tests pass | 15–25 |
+| ~~4~~ | ~~M extension (Phase B)~~ | ✅ **done** 2026-12-28, all 8 `rv32um` tests pass | |
 | 5 | Machine-mode CSRs, traps, timer and external interrupts, performance counters | a C program handles a timer interrupt | 15–25 |
 | 6 | Memory stall and AXI4 master with bursts | core runs correctly from slow, variable-latency memory | 15–25 |
 | 7 | Instruction and data caches | hit rates and CPI measured, before and after | 25–40 |
 | 8 | Systolic array with DMA and a "done" interrupt | array results match software | 35–55 |
 | 9 | Neural network demo | speedup measured on the board | 12–20 |
-| | **Remaining** | | **~152–246** |
+| | **Remaining** | | **~137–221** |
 
 The hours are estimates, not measurements. The FPGA and cache steps are the least certain.
 
@@ -37,6 +37,8 @@ main result, and the array does not need caches.
 - **Step 2.** Replace the `32'bz` defaults and `===`, and fix the latch in `DRAM.sv`'s read block.
   Reorganize both memories as 32-bit words with byte enables. `DRAM.sv` reads combinationally,
   but block RAM returns data a clock edge later, so the address has to be sent at the end of EX.
+  Fix the skipped instruction at address 0 here too, since fetch changes anyway: C startup code
+  begins there.
 - **Step 3.** Move both memories out of the core (`DRAM` is inside `Core.sv`, `Instr_Mem` inside
   `IF_Stage.sv`). Use a simple address decoder first, not AXI, so there is a working SoC before the
   bus gets harder. The ZedBoard's USB-UART is wired to the ARM side, so the FPGA logic needs a
@@ -100,14 +102,17 @@ of the plan above.
 
 ---
 
-## Phase B — M extension (step 4)
+## Phase B — M extension (step 4) ✅
 
-`MUL` `MULH` `MULHSU` `MULHU` `DIV` `DIVU` `REM` `REMU`
+**Done** 2026-12-28. `MUL` `MULH` `MULHSU` `MULHU` `DIV` `DIVU` `REM` `REMU`
 
-The multiplier is straightforward. The **divider is the real work**: it is multi-cycle, so
-it forces the same structural-hazard question that a slow memory would — either stall the
-whole pipeline around it, or build it as a properly handshaked multi-cycle unit. Estimated
-~15–25 h.
+One 33 × 33 multiplier does all four multiplies in one cycle, and a 34-cycle divider holds the
+pipeline (ARCHITECTURE §5.5).
+
+Optional later, once synthesis can measure them:
+
+- Split the multiplier across EX and MEM. It is on the slowest path today.
+- Finish divides early by skipping the dividend's leading zeros.
 
 ---
 
@@ -145,9 +150,9 @@ Credible figures need real benchmark traces.
 Independent of instruction work, and arguably higher-value than any single feature:
 
 - [x] ~~Cover hazard behaviour with an automated regression, not just the R-type ALU test.~~
-      Done in testbench phases 4–7.
-- [x] ~~Run the official `riscv-tests`.~~ 41 of 41 rv32ui programs run pass
-      (`tests/riscv/run.py`).
+      Done in testbench phases 4–9.
+- [x] ~~Run the official `riscv-tests`.~~ All 49 rv32ui and rv32um programs run
+      pass (`tests/riscv/run.py`).
 - [ ] Run **`riscv-arch-test`**, the actual compliance suite. It compares memory signatures
       against a reference model, so it needs a different harness.
 - [ ] Consider **differential testing** against a golden ISA simulator (Spike): run the same

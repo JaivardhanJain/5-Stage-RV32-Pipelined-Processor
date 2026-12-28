@@ -52,7 +52,7 @@ flowchart LR
 |---|---|---|
 | **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → predicted target or `PC + 4`) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch`, `Instr_Mem` and `Branch_Predictor`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
 | **`ID_Stage.sv`** | The instruction decoder: maps opcode/`funct3`/`funct7` to an ALU operation, operand-select muxes, write-back mux, and LSU control. Generates immediates, reads the register file, and holds the **ID/EX pipeline buffer**. Instantiates `Register_File` and `Stall_Control`. | The largest and most-edited file. **Adding a new instruction almost always means adding a case here.** |
-| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), works out the real target (the ALU result with bit 0 cleared for `JAL`/`JALR`, a dedicated `PC + offset` adder for branches), sends the result back to train the predictor, and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
+| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), works out the real target (the ALU result with bit 0 cleared for `JAL`/`JALR`, a dedicated `PC + offset` adder for branches), sends the result back to train the predictor, and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Divider`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
 | **`Mem_Stage.sv`** | The Load/Store Unit. Gates memory access on `lsu_en & alu_valid & mem_gnt`, selects/extends loaded data, and holds the **MEM/WB pipeline buffer**. | Where load sizing and sign/zero-extension live. It is the **only** place signedness is decided: `DRAM` returns sub-words right-aligned with zeros above, and this stage sign-extends `LB`/`LH` while passing `LBU`/`LHU` through unchanged. Also enforces alignment. |
 | **`WB_Stage.sv`** | Pure combinational mux choosing what gets written to the register file: ALU result, memory result, an immediate (`LUI`), or `PC+4` (`JAL`, `JALR`). Drives `writeback_data` and its valid bit. | The single point where a result becomes architectural state. Its output is also the MEM/WB forwarding source. |
 
@@ -68,8 +68,9 @@ flowchart LR
 
 | File | What it does | Why it's needed |
 |---|---|---|
-| **`ALU.sv`** | Combinational arithmetic/logic: add, sub, set-less-than (signed/unsigned), AND/OR/XOR, and the three shifts. Emits `alu_result` and `alu_valid`. | The compute core. New ALU operations get a `case` arm here. Also computes memory addresses and jump targets. |
+| **`ALU.sv`** | Combinational arithmetic/logic: add, sub, set-less-than (signed/unsigned), AND/OR/XOR, the three shifts, and the four multiplies (one shared 33 × 33 signed multiplier). Emits `alu_result` and `alu_valid`. | The compute core. New ALU operations get a `case` arm here. Also computes memory addresses and jump targets. |
 | **`Comparator.sv`** | Combinational branch comparison: six functions selected by `comparator_func_code`, whose values equal B-type `funct3`. Outputs `result` (taken) and `valid`; both are 0 when disabled or for a reserved `funct3`. | Lets a branch compare `rs1` and `rs2` while a separate adder computes its target. Fed by the **post-forwarding** operand muxes. |
+| **`Divider.sv`** | `DIV`, `DIVU`, `REM`, `REMU`: a restoring divider that works out one quotient bit per cycle, 34 cycles in all (§5.5). | A divide is far too slow for one cycle. Instantiated in `EX_Stage`. |
 | **`Branch_Predictor.sv`** | Guesses, from the PC alone, whether the instruction in IF will jump and where to (§5.4). Combinational lookup, trained by EX at the clock edge. | Without it every jump and taken branch costs 2 cycles. Instantiated in `IF_Stage`. |
 | **`Register_File.sv`** | 32 × 32-bit architectural registers, built from `DFlipFlop` instances with a one-hot write-enable decoder. Two combinational read ports with write-through (§5.2), one clocked write port. `x0` is hardwired to zero (its flip-flop has `enable` tied low). | Architectural state. Note the **single write port** — this is why writeback must stay in-order, one instruction per cycle. |
 | **`DFlipFlop.sv`** | Parameterized `DATA_WIDTH` D flip-flop with synchronous reset and an enable. | Primitive building block for the register file. |
@@ -95,7 +96,7 @@ flowchart LR
 | **`testbench/core_tb.sv`** | Drives clock and reset, loads a test program into `instr_RAM` byte by byte, then checks final register values against expected results via the `check_reg` task. Programs
 are loaded one 32-bit word at a time through the `write_instr` task (`write_data` for data
 memory), which is the single place byte order is expressed on the test side. Prints PASS/FAIL per register and an overall verdict. Dumps `Core_Simulation.vcd`. | The primary regression test. **Self-checking** — it fails loudly rather than requiring waveform inspection. |
-| **`tests/riscv/`** | Runs the official `riscv-tests` rv32ui programs. `run.py` builds each one, `riscv_test.h` replaces the CSR/`ECALL` environment, `link.ld` places it at address 0, and `riscv_tb.sv` loads it into both memories and watches for the result store. | Independent of our own tests, so it can catch a misreading of the spec. |
+| **`tests/riscv/`** | Runs the official `riscv-tests` rv32ui and rv32um programs. `run.py` builds each one, `riscv_test.h` replaces the CSR/`ECALL` environment, `link.ld` places it at address 0, and `riscv_tb.sv` loads it into both memories and watches for the result store. | Independent of our own tests, so it can catch a misreading of the spec. |
 | **`tests/cpi/`** | Measures CPI. `cpi_tb.sv` counts instructions at EX and tags each bubble with its cause; `cpi.py` builds and runs the `.s` programs; the `cal_*` ones have hand-counted cycles. | Shows where cycles are lost, and gives a before/after number for each performance change. |
 | **`Makefile`** | `make sim` builds and runs; `make submit` builds the course tarball; `make clean` removes artifacts. | Convenience. Note: requires GNU `make`, which is not always present on Windows — the raw `iverilog` command in the README always works. |
 | **`ModelSim/compile.do`, `ModelSim/init.do`** | Tcl scripts for compiling and launching the design under ModelSim/Questa. | Alternative simulator, useful for its waveform viewer. |
@@ -302,10 +303,37 @@ at 0 and 3. Counters start at 2, "weakly taken". Any instruction that jumped is 
 The predictor can only cost cycles, never correctness, because EX checks every guess. That also
 means a broken one can pass every value check, so testbench phase 8 counts flushes too.
 
+### 5.5 Multiply and divide
+
+**Multiply** takes one cycle in the ALU, so forwarding and stalls treat it like an `ADD`. Each
+operand gets a 33rd bit: a copy of bit 31 if the instruction treats it as signed, otherwise 0. One
+signed multiplier then covers all four instructions, and each picks a half of the product.
+
+**Divide** takes 34 cycles in EX: one to save the operands, 32 steps, and one with the result ready.
+`EX_Stage` raises `div_busy` for the first 33:
+
+| Where | While `div_busy` is 1 |
+|---|---|
+| IF | holds the PC and the IF/ID buffer, the same as for a load-use stall |
+| ID/EX buffer | **keeps the divide**. A load-use stall would replace it with a bubble |
+| EX/MEM buffer | receives empty slots, so the instructions ahead finish normally |
+
+- **The operands are saved in the first cycle.** Forwarded values come from MEM and WB, and those
+  instructions leave while the divide waits.
+- **Signs are removed first and put back at the end**, so the steps only see positive numbers. The
+  remainder takes the sign of the dividend.
+- **Division by zero and overflow need almost no logic.** A divisor of 0 always "fits", which gives a
+  quotient of all 1s and the dividend as remainder, as RISC-V requires. The only guard is not to
+  negate that quotient.
+- **A divide is never flushed**, because only an instruction in EX can cause a flush.
+
 ---
 
 ## 6. Known limitations
 
+- **The instruction at address 0 is skipped after reset.** No fetch is requested during reset, and the
+  PC moves to 4 as soon as it ends. Every program must start with a `NOP`. To be fixed with the
+  move to block RAM (roadmap step 2).
 - **A jump or branch target that is not 4-byte aligned** fetches a misaligned word instead of
   raising an exception.
 - **Returns are often mispredicted.** The BTB remembers one target per instruction, so a function

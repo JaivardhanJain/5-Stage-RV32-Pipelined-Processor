@@ -129,7 +129,14 @@ package CORE_PKG;
     ALU_MUL    = 7'b1000000,  // product[31:0]
     ALU_MULH   = 7'b1000001,  // product[63:32], signed rs1   x signed rs2
     ALU_MULHSU = 7'b1000010,  // product[63:32], signed rs1   x unsigned rs2
-    ALU_MULHU  = 7'b1000011   // product[63:32], unsigned rs1 x unsigned rs2
+    ALU_MULHU  = 7'b1000011,  // product[63:32], unsigned rs1 x unsigned rs2
+
+    // M extension: divide. These run in the Divider, not the ALU, and take many cycles.
+    // Bit 2 = 1 for all four. Bit 1 = 1 returns the remainder. Bit 0 = 1 is unsigned.
+    ALU_DIV    = 7'b1000100,  // quotient  of rs1 / rs2, signed (rounds towards 0)
+    ALU_DIVU   = 7'b1000101,  // quotient  of rs1 / rs2, unsigned
+    ALU_REM    = 7'b1000110,  // remainder of rs1 / rs2, signed (takes the sign of rs1)
+    ALU_REMU   = 7'b1000111   // remainder of rs1 / rs2, unsigned
   } alu_opcode_e;
 
   typedef enum {
