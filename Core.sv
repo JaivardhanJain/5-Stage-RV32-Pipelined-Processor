@@ -18,7 +18,23 @@ module Core (
 	// Input signals
 	input logic clock,
 	input logic reset,
-	input logic mem_en
+
+	// Both memories are OUTSIDE the core, so an SoC can put an address decoder between
+	// the core and its RAM and devices. Both ports answer one clock edge after the request.
+
+	// Instruction memory
+	output logic imem_req_op,                                               // fetch this cycle
+	output logic [31:0] imem_addr_op,                                       // byte address of the instruction
+	input logic imem_valid_ip,                                              // the instruction below is valid
+	input logic [31:0] imem_data_ip,                                        // the instruction, one edge after its address
+
+	// Data memory
+	output logic dmem_req_op,                                               // a load or store is in MEM
+	output load_store_func_code dmem_operator_op,                           // which one: LB, LH, LW, LBU, LHU, SB, SH or SW
+	output logic [31:0] dmem_addr_op,                                       // byte address
+	output logic [31:0] dmem_wdata_op,                                      // store data, in the lowest bits for SB and SH
+	input logic dmem_gnt_ip,                                                // memory is on. NOT a wait signal: MEM cannot stall yet
+	input logic [31:0] dmem_rdata_ip                                        // the whole word at the address, one edge later
 );
 
 	localparam INSTR_START_PC = 0;
@@ -27,8 +43,6 @@ module Core (
 	//~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 	// Signals and outputs
 	//~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-	logic mem_gnt_req;																	// Memory is ready to inputs. Sent to inputs of Fetch and LSU 	
 
 	// Fetch Instruction Signals
 	logic [31:0] next_instr_addr; 											// PC + 4
@@ -41,7 +55,6 @@ module Core (
 
 	// Load/Store Mem Signals
 	logic [31:0] DRAM_wdata;
-	logic [31:0] DRAM_load_mem_data;                                        // word read by a load, from DRAM straight to WB
 	load_store_func_code lsu_load_operator;                                 // which load is in WB, so it can size and extend that word
 	logic [1:0] lsu_load_offset;                                            // which byte of the word its address pointed at
 	logic mem_data_req_valid;														// Validity of request sent to mem for store/load
@@ -140,9 +153,14 @@ module Core (
 		// General Inputs
 		.clock(clock),
 		.reset(reset),
-		.mem_en(mem_en),
-		.instr_gnt_ip(mem_gnt_req),
+		.instr_gnt_ip(dmem_gnt_ip),
 		.flush_en(flush_en),
+
+		// Instruction memory, outside the core
+		.imem_req_op(imem_req_op),
+		.imem_addr_op(imem_addr_op),
+		.imem_valid_ip(imem_valid_ip),
+		.imem_data_ip(imem_data_ip),
 
 		// Inputs from Decode
 		.pc_mux_ip(pc_mux_select),
@@ -337,7 +355,7 @@ module Core (
 		// General Inputs
 		.clock(clock),
 		.reset(reset),
-		.data_gnt_i(mem_gnt_req),
+		.data_gnt_i(dmem_gnt_ip),
 
 		// Inputs from Decode
 		.lsu_en_ip(ex_lsu_en),
@@ -379,28 +397,11 @@ module Core (
 		.dram_wdata_op(lsu_DRAM_wdata)
 	);
 
-	DRAM MainMemory (
-		// General Inputs
-		.mem_en(mem_en),
-		.clock(clock),
-		
-		// Inputs from LSU
-		.data_req_ip(valid_mem_data_addr),
-
-		// Passthrough Inputs from Decode
-		.lsu_operator(ex_lsu_operator),
-		.wdata_ip(lsu_DRAM_wdata),
-
-		// Passthrough Inputs from ALU. Get Wire that goes to 
-		// the buffer of the LSU stage
-		.data_addr_ip(ex_alu_result_pt),
-
-		//Outputs 
-		.mem_gnt_op(mem_gnt_req),
-
-		// Output to WB
-		.load_data_op(DRAM_load_mem_data)
-	);
+	// Data memory port. Everything here belongs to the instruction in MEM.
+	assign dmem_req_op      = valid_mem_data_addr;
+	assign dmem_operator_op = ex_lsu_operator;
+	assign dmem_addr_op     = ex_alu_result_pt;
+	assign dmem_wdata_op    = lsu_DRAM_wdata;
 
 	WB_Stage WriteBack_Module(
 		.reset(reset), 
@@ -411,7 +412,7 @@ module Core (
  		.WB_alu_result_ip(lsu_alu_result_pt),
   	.WB_alu_result_valid_ip(lsu_alu_result_valid_pt),
 
-  	.WB_mem_word_ip(DRAM_load_mem_data),
+  	.WB_mem_word_ip(dmem_rdata_ip),
   	.WB_mem_result_valid_ip(mem_data_req_valid),
   	.WB_load_operator_ip(lsu_load_operator),
   	.WB_load_offset_ip(lsu_load_offset),

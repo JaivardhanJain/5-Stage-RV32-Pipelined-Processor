@@ -19,9 +19,15 @@ module IF_Stage (
     // General Inputs
     input logic clock,
     input logic reset,
-	input logic mem_en,
     input logic instr_gnt_ip,               // Input signal from DRAM to grant access
     input logic flush_en,                   //Input signal from flush controller in Execute stage
+
+    // Instruction memory, which is outside the core. The instruction comes back one
+    // clock edge after its address goes out
+    output logic imem_req_op,
+    output logic [31:0] imem_addr_op,
+    input logic imem_valid_ip,
+    input logic [31:0] imem_data_ip,
 
     // Inputs from Decode
     input pc_mux pc_mux_ip,
@@ -51,12 +57,7 @@ module IF_Stage (
                                             // again, because the history will have changed
 );
 
-	logic mem_instr_req_valid;
-	logic [31:0] instr_mem_addr;
 	logic [31:0] pc_addr;
-
-	logic instr_valid;
-	logic [31:0] instr_data;
 
 	logic [31:0] Next_PC;
 
@@ -94,8 +95,8 @@ module IF_Stage (
 		end
 		else begin
 			instr_pc_addr_op <= pc_addr;
-			instr_valid_op <= instr_valid;
-			instr_data_op <= instr_data;
+			instr_valid_op <= imem_valid_ip;
+			instr_data_op <= imem_data_ip;
 			pred_taken_op <= pred_taken;
 			pred_target_op <= pred_target;
 			pred_bht_idx_op <= pred_bht_idx;
@@ -106,26 +107,15 @@ module IF_Stage (
 		// General Inputs
 		.clock(clock),
 		.reset(reset),
-		.instr_gnt_ip(mem_gnt_req),
+		.instr_gnt_ip(instr_gnt_ip),
 
 		.Next_PC_ip(Next_PC),
 
 		// Outputs to Instruction Memory
-		.instr_req_op(mem_instr_req_valid),
-		.instr_addr_op(instr_mem_addr),
+		.instr_req_op(imem_req_op),
+		.instr_addr_op(imem_addr_op),
 
 		.pc_addr(pc_addr)
-	);
-
-	Instr_Mem InstructionMemory (
-		.clock(clock),
-		.mem_en(mem_en),
-
-		.instr_req_ip(mem_instr_req_valid),                 
-		.instr_addr_ip(instr_mem_addr), 
-
-		.instr_valid_op(instr_valid),         
-		.instr_data_op(instr_data)  
 	);
 
 	Branch_Predictor BranchPredictor (

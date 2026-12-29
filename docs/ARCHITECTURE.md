@@ -44,13 +44,13 @@ flowchart LR
 
 | File | What it does | Why it's needed |
 |---|---|---|
-| **`Core.sv`** | Top-level module. Declares every inter-stage wire and instantiates all five stages plus the two hazard controllers and both memories. Contains no logic of its own. | The single place where the datapath is wired together. When you add an instruction that needs a new signal routed between stages, this is where the wire is declared and connected. |
+| **`Core.sv`** | Top-level module. Declares every inter-stage wire and instantiates all five stages plus the forwarding unit. The memories are **outside** it, behind an instruction port (`imem_*`) and a data port (`dmem_*`). Contains no logic of its own. | The single place where the datapath is wired together. When you add an instruction that needs a new signal routed between stages, this is where the wire is declared and connected. |
 
 ### Stage modules
 
 | File | What it does | Why it's needed |
 |---|---|---|
-| **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → predicted target or `PC + 4`) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch`, `Instr_Mem` and `Branch_Predictor`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
+| **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → predicted target or `PC + 4`) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch` and `Branch_Predictor`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
 | **`ID_Stage.sv`** | The instruction decoder: maps opcode/`funct3`/`funct7` to an ALU operation, operand-select muxes, write-back mux, and LSU control. Generates immediates, reads the register file, and holds the **ID/EX pipeline buffer**. Instantiates `Register_File` and `Stall_Control`. | The largest and most-edited file. **Adding a new instruction almost always means adding a case here.** |
 | **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), works out the real target (one adder for `JAL`/`JALR`, with bit 0 cleared, and another for branches; neither uses the ALU's result, to keep the multiplier off the next-PC path), sends the result back to train the predictor, and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Divider`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
 | **`Mem_Stage.sv`** | The Load/Store Unit. Gates memory access on `lsu_en & alu_valid & mem_gnt`, picks the store data (§5.1), and holds the **MEM/WB pipeline buffer** — except the loaded word, which block RAM delivers straight to WB. | Tells WB which kind of load it was and which byte its address pointed at. |
@@ -80,8 +80,8 @@ flowchart LR
 
 | File | What it does | Why it's needed |
 |---|---|---|
-| **`Instr_Mem.sv`** | 1 KB instruction memory in block RAM, one 32-bit word per row, read on the clock edge. A fetch past the end reads 0 (a NOP). | Holds the test program. The testbench fills `instr_RAM` through its `write_instr(addr, word)` task. |
-| **`DRAM.sv`** | 1 KB data memory in block RAM, one 32-bit word per row. Reads return the whole word one clock edge after the request; writes have one enable per byte, for `SB`/`SH`/`SW`. Misaligned and out-of-range stores write nothing. | Backing store for load/store instructions. Despite the name it is not DRAM. |
+| **`Instr_Mem.sv`** | 1 KB instruction memory in block RAM, connected to the core's `imem_*` port by the testbench, one 32-bit word per row, read on the clock edge. A fetch past the end reads 0 (a NOP). | Holds the test program. The testbench fills `instr_RAM` through its `write_instr(addr, word)` task. |
+| **`DRAM.sv`** | 1 KB data memory in block RAM, connected to the core's `dmem_*` port by the testbench, one 32-bit word per row. Reads return the whole word one clock edge after the request; writes have one enable per byte, for `SB`/`SH`/`SW`. Misaligned and out-of-range stores write nothing. | Backing store for load/store instructions. Despite the name it is not DRAM. |
 
 ### Shared definitions
 

@@ -137,7 +137,7 @@ gtkwave Core_Simulation.vcd
 
 ```
 .
-├── Core.sv                 top level — instantiates and wires all five stages
+├── Core.sv                 the processor — wires all five stages, with ports for both memories
 ├── IF_Stage.sv             fetch stage + next-PC mux + IF/ID buffer
 ├── ID_Stage.sv             decode stage + register file + ID/EX buffer
 ├── EX_Stage.sv             execute stage + forwarding muxes + EX/MEM buffer

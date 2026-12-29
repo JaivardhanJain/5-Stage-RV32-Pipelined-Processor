@@ -49,14 +49,14 @@ module Core_tb;
 	// `addr` is word[7:0], and the one at addr+3 is word[31:24].
 	task write_instr(input int unsigned addr, input logic [31:0] word);
 		begin
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr >> 2] = word;
+			InstructionMemory.instr_RAM[addr >> 2] = word;
 		end
 	endtask
 
 	// Helper: place one 32-bit data word in data memory, the same way.
 	task write_data(input int unsigned addr, input logic [31:0] word);
 		begin
-			core_proc.MainMemory.data_RAM[addr >> 2] = word;
+			MainMemory.data_RAM[addr >> 2] = word;
 		end
 	endtask
 
@@ -1176,11 +1176,48 @@ module Core_tb;
 			cycle_count <= cycle_count + 1;
 	end
 
+	// The core and its two memories, connected the way an SoC would
+	logic        imem_req, imem_valid;
+	logic [31:0] imem_addr, imem_data;
+	logic        dmem_req, dmem_gnt;
+	logic [31:0] dmem_addr, dmem_wdata, dmem_rdata;
+	CORE_PKG::load_store_func_code dmem_operator;
+
 	Core core_proc(
-		// Inputs
 		.clock(clk),
 		.reset(reset),
-		.mem_en(mem_enable)
+
+		.imem_req_op(imem_req),
+		.imem_addr_op(imem_addr),
+		.imem_valid_ip(imem_valid),
+		.imem_data_ip(imem_data),
+
+		.dmem_req_op(dmem_req),
+		.dmem_operator_op(dmem_operator),
+		.dmem_addr_op(dmem_addr),
+		.dmem_wdata_op(dmem_wdata),
+		.dmem_gnt_ip(dmem_gnt),
+		.dmem_rdata_ip(dmem_rdata)
+	);
+
+	Instr_Mem InstructionMemory (
+		.clock(clk),
+		.mem_en(mem_enable),
+		.instr_req_ip(imem_req),
+		.instr_addr_ip(imem_addr),
+		.instr_valid_op(imem_valid),
+		.instr_data_op(imem_data)
+	);
+
+	DRAM MainMemory (
+		.clock(clk),
+		.mem_en(mem_enable),
+		.data_req_ip(dmem_req),
+		.data_addr_ip(dmem_addr),
+		.wdata_ip(dmem_wdata),
+		.lsu_operator(dmem_operator),
+		.mem_gnt_op(dmem_gnt),
+		.load_data_op(dmem_rdata)
 	);
 
 endmodule

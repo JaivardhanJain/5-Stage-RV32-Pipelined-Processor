@@ -7,6 +7,33 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-29 — SoC, part 1: memories moved out of the core
+
+**Changed:** `Instr_Mem` was inside `IF_Stage` and `DRAM` inside `Core`. Both now sit beside the core,
+which has an instruction port (`imem_*`) and a data port (`dmem_*`). An SoC can now put an address
+decoder between the core and its memory, UART and timer. The memories themselves did not change.
+
+**Behaviour is identical.** `core_tb` prints the same output (294/294), all 49 riscv-tests take the same
+number of cycles, CPI is still 13022 cycles, and the random programs pass 40/40. All 20 injected memory
+bugs are still caught. Not synthesized again.
+
+### Design decisions
+
+- **Each testbench connects the memories itself**, instead of sharing a wrapper module. The core is
+  still `core_proc`, so everything that looks inside it kept working, and no build list changed.
+- **The data port carries the load/store type**, not byte enables. That kept this step to wiring only.
+  `DRAM` still turns the type into byte enables. AXI will need them on the bus (step 6).
+- **`dmem_gnt_ip` is not a wait signal.** It looks like one, but the core cannot stall in MEM, so a load
+  or store without a grant is lost. Every device must answer in one cycle until step 6.
+
+### Bug fixed on the way
+
+Inside `IF_Stage`, `Fetch` was connected to `mem_gnt_req`, a name that does not exist in that module.
+Verilog silently creates an unconnected wire for that. It did no harm because `Fetch` never uses the
+input. It is now connected to the real grant.
+
+---
+
 ## 2026-12-29 — A separate adder for jump targets: 45 to 60 MHz
 
 **Changed:** `EX_Stage.sv` only. `JAL` and `JALR` targets come from a new adder, `jump_sum`, instead of

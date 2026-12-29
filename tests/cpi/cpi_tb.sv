@@ -31,13 +31,48 @@ module cpi_tb;
 	logic [31:0] start_pc, stop_pc;
 	logic [7:0] image [0:MEM_BYTES-1];
 
-	defparam core_proc.InstructionFetch_Module.InstructionMemory.PARAM_MEM_length = MEM_BYTES;
-	defparam core_proc.MainMemory.PARAM_MEM_length = MEM_BYTES;
+	// The core and its two memories, connected the way an SoC would
+	logic        imem_req, imem_valid;
+	logic [31:0] imem_addr, imem_data;
+	logic        dmem_req, dmem_gnt;
+	logic [31:0] dmem_addr, dmem_wdata, dmem_rdata;
+	CORE_PKG::load_store_func_code dmem_operator;
 
 	Core core_proc(
 		.clock(clk),
 		.reset(reset),
-		.mem_en(mem_enable)
+
+		.imem_req_op(imem_req),
+		.imem_addr_op(imem_addr),
+		.imem_valid_ip(imem_valid),
+		.imem_data_ip(imem_data),
+
+		.dmem_req_op(dmem_req),
+		.dmem_operator_op(dmem_operator),
+		.dmem_addr_op(dmem_addr),
+		.dmem_wdata_op(dmem_wdata),
+		.dmem_gnt_ip(dmem_gnt),
+		.dmem_rdata_ip(dmem_rdata)
+	);
+
+	Instr_Mem #(.PARAM_MEM_length(MEM_BYTES)) InstructionMemory (
+		.clock(clk),
+		.mem_en(mem_enable),
+		.instr_req_ip(imem_req),
+		.instr_addr_ip(imem_addr),
+		.instr_valid_op(imem_valid),
+		.instr_data_op(imem_data)
+	);
+
+	DRAM #(.PARAM_MEM_length(MEM_BYTES)) MainMemory (
+		.clock(clk),
+		.mem_en(mem_enable),
+		.data_req_ip(dmem_req),
+		.data_addr_ip(dmem_addr),
+		.wdata_ip(dmem_wdata),
+		.lsu_operator(dmem_operator),
+		.mem_gnt_op(dmem_gnt),
+		.load_data_op(dmem_rdata)
 	);
 
 	always #1 clk <= ~clk;
@@ -52,8 +87,8 @@ module cpi_tb;
 		for (int i = 0; i < MEM_BYTES; i++) image[i] = 8'h00;
 		$readmemh(hex, image);
 		for (int i = 0; i < MEM_BYTES; i += 4) begin   // the memories hold one word per row
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i/4] = {image[i+3], image[i+2], image[i+1], image[i]};
-			core_proc.MainMemory.data_RAM[i/4] = {image[i+3], image[i+2], image[i+1], image[i]};
+			InstructionMemory.instr_RAM[i/4] = {image[i+3], image[i+2], image[i+1], image[i]};
+			MainMemory.data_RAM[i/4] = {image[i+3], image[i+2], image[i+1], image[i]};
 		end
 		repeat (4) @(negedge clk);
 		reset = 1'b0;                          // never change reset on a posedge

@@ -39,8 +39,9 @@ main result, and the array does not need caches.
   runs. CPI is unchanged, but the core went from 51 to 45 MHz. Giving `JAL`/`JALR` their own target
   adder then raised it to 60 MHz (log entry). The slowest path now runs through the multiplier into
   the EX/MEM buffer, so splitting the multiplier is the next fix if more speed is needed.
-- **Step 3.** Move both memories out of the core (`DRAM` is inside `Core.sv`, `Instr_Mem` inside
-  `IF_Stage.sv`). Use a simple address decoder first, not AXI, so there is a working SoC before the
+- **Step 3.** Started 2026-12-29: both memories are out of the core, behind memory ports, and
+  [MEMORY_MAP.md](MEMORY_MAP.md) fixes the addresses and registers. It stays in this repo, because it
+  needs changes to the core. Next are the address decoder, UART and timer. Use a simple address decoder first, not AXI, so there is a working SoC before the
   bus gets harder. The ZedBoard's USB-UART is wired to the ARM side, so the FPGA logic needs a
   USB-UART adapter on a Pmod connector.
 - **Step 5.** The performance counters exist only in the CPI testbench today. The demo needs them
