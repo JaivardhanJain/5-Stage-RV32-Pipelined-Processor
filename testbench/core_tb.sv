@@ -45,24 +45,18 @@ module Core_tb;
 	endtask
 
 	// Helper: place one 32-bit instruction word at a byte address.
-	// LITTLE-ENDIAN (RISC-V default): byte[n] = word[7:0] ... byte[n+3] = word[31:24].
-	// Endianness lives here and in Instr_Mem.sv / DRAM.sv -- nowhere else in the test.
+	// The memories hold one word per row, so the row is addr / 4. LITTLE-ENDIAN: the byte at
+	// `addr` is word[7:0], and the one at addr+3 is word[31:24].
 	task write_instr(input int unsigned addr, input logic [31:0] word);
 		begin
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+0] = word[7:0];
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+1] = word[15:8];
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+2] = word[23:16];
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr+3] = word[31:24];
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[addr >> 2] = word;
 		end
 	endtask
 
-	// Helper: place one 32-bit data word in data memory, same byte order.
+	// Helper: place one 32-bit data word in data memory, the same way.
 	task write_data(input int unsigned addr, input logic [31:0] word);
 		begin
-			core_proc.MainMemory.data_RAM[addr+0] = word[7:0];
-			core_proc.MainMemory.data_RAM[addr+1] = word[15:8];
-			core_proc.MainMemory.data_RAM[addr+2] = word[23:16];
-			core_proc.MainMemory.data_RAM[addr+3] = word[31:24];
+			core_proc.MainMemory.data_RAM[addr >> 2] = word;
 		end
 	endtask
 
@@ -349,6 +343,34 @@ module Core_tb;
 		end
 	endtask
 
+	// ================= Phase 10 helpers (block RAM) =================
+	// One store of 0x11223344 over 0xAABBCCDD, `offset` bytes into the word.
+	task store_case(input [2:0] f3, input int offset, input [31:0] expected, input string name);
+		begin
+			begin_program;
+			write_data(32'h200, 32'hAABBCCDD);
+			write_data(32'h204, 32'h11223344);
+			write_instr(0,  enc_lw(1, 0, 12'h204));
+			write_instr(32, enc_sw(1, 0, 12'h200 + offset[11:0]) & ~32'h7000 | {17'b0, f3, 12'b0});
+			write_instr(36, enc_lw(2, 0, 12'h200));               // reads the row on the very next cycle
+			run_program(20);
+			check_val({name, " at +", "0" + offset[7:0], "          "}, R[2], expected);
+		end
+	endtask
+
+	// One load from 0x83828180, `offset` bytes into the word. x2 starts non-zero, so
+	// a load that writes nothing is caught too.
+	task load_case(input [2:0] f3, input int offset, input [31:0] expected, input string name);
+		begin
+			begin_program;
+			write_data(32'h200, 32'h83828180);
+			write_instr(0,  enc_addi(2, 0, 12'h555));
+			write_instr(32, enc_lw(2, 0, 12'h200 + offset[11:0]) & ~32'h7000 | {17'b0, f3, 12'b0});
+			run_program(20);
+			check_val({name, " at +", "0" + offset[7:0], "         "}, R[2], expected);
+		end
+	endtask
+
 	integer i;
 	initial
 	begin
@@ -366,7 +388,7 @@ module Core_tb;
 
 		// Set the Test instructions and preset MEM and Regfile here if desired
 
-		// Start Testbench Test Instructions. First instruction should always be a NOP
+		// Start Testbench Test Instructions.
 		// Instruction words are written LITTLE-ENDIAN by write_instr (see task above).
 
 		#1
@@ -442,8 +464,8 @@ module Core_tb;
 		write_instr(112, 32'h000D8E33); // add   x28, x27, x0  -> 0x00001000
 
 		// ---- NOPs to drain the pipeline ----
-		for (i = 116; i < 300; i = i + 1)
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+		for (i = 116; i < 300; i = i + 4)
+			write_instr(i, 32'h00000000);
 
 		// ================= LOADS (Tier 5) =================
 		// Runs AFTER the phase-1 results are checked, so it may reuse x5..x14.
@@ -466,8 +488,8 @@ module Core_tb;
 		write_instr(332, 32'h04002683); // lw   x13, 0x40(x0)
 		write_instr(336, 32'h00068713); // addi x14, x13, 0    -> 0x807F3412
 
-		for (i = 340; i < 600; i = i + 1)
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+		for (i = 340; i < 600; i = i + 4)
+			write_instr(i, 32'h00000000);
 
 		// ================= STORES (Tier 6) =================
 		// Runs AFTER the phase-2 results are checked, so it may reuse x5..x12.
@@ -512,8 +534,8 @@ module Core_tb;
 		write_instr(664, 32'hFE55A823); // sw   x5,  -16(x11)  -> writes 0xA0
 		write_instr(668, 32'h0A002603); // lw   x12, 0xA0(x0)  -> 0x11223344
 
-		for (i = 672; i < 800; i = i + 1)
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+		for (i = 672; i < 800; i = i + 4)
+			write_instr(i, 32'h00000000);
 
 		// ============ STORE HAZARDS (Tier 6b) ============
 		// Phase 3 kept every store's sources >=4 instructions old on purpose.
@@ -559,8 +581,8 @@ module Core_tb;
 		write_instr(864, 32'h017B2023); // sw   x23, 0(x22)
 		write_instr(868, 32'h11002E83); // lw   x29, 0x110(x0) -> 0x00000333
 
-		for (i = 872; i < 1000; i = i + 1)
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = 8'h00;
+		for (i = 872; i < 1000; i = i + 4)
+			write_instr(i, 32'h00000000);
 
 		// ========= LOAD-PRODUCER STORE HAZARDS (Tier 6b) =========
 		// Phase 4 used ALU producers, which the EX-stage mux handles. These use
@@ -1084,6 +1106,57 @@ module Core_tb;
 		run_program(60);
 		check_val("wrong path result ", {R[3][7:0], R[4][7:0], R[5][7:0]}, 24'h000001);
 		check_val("wrong path held   ", div_cycles, 32'd0);
+		$display("===============================================");
+
+		// ================= PHASE 10: BLOCK RAM AND RESET =================
+		$display("============ MEMORY AND RESET TEST ============");
+		$display("  --- the instruction at address 0 runs, exactly once ---");
+		begin_program;
+		write_instr(0, enc_addi(1, 1, 5));
+		write_instr(4, enc_addi(2, 1, 1));
+		run_program(12);
+		check_val("addi at 0         ", {R[1][15:0], R[2][15:0]}, {16'd5, 16'd6});
+
+		begin_program;
+		write_instr(0, enc_jal(1, 21'd12));                   // like C startup code: jump over a table
+		write_instr(4, enc_addi(2, 2, 1));                    // skipped
+		write_instr(8, enc_addi(2, 2, 1));                    // skipped
+		write_instr(12, enc_addi(3, 3, 1));
+		run_program(14);
+		check_val("jal at 0          ", {R[1][7:0], R[2][7:0], R[3][7:0]}, 24'h040001);
+
+		$display("  --- a store changes only its own bytes ---");
+		for (i = 0; i < 4; i = i + 1) begin
+			store_case(3'b000, i, 32'hAABBCCDD & ~(32'hFF << 8*i) | (32'h44 << 8*i), "sb");
+			store_case(3'b001, i, i[0] ? 32'hAABBCCDD : 32'hAABBCCDD & ~(32'hFFFF << 8*i) | (32'h3344 << 8*i), "sh");
+			store_case(3'b010, i, i == 0 ? 32'h11223344 : 32'hAABBCCDD, "sw");
+		end
+
+		$display("  --- each load picks and extends the right bytes ---");
+		for (i = 0; i < 4; i = i + 1) begin
+			load_case(3'b000, i, {{24{1'b1}}, 8'h80 + i[7:0]}, "lb ");
+			load_case(3'b100, i, {24'b0, 8'h80 + i[7:0]}, "lbu");
+			load_case(3'b001, i, i[0] ? 0 : {16'hFFFF, 8'h81 + i[7:0], 8'h80 + i[7:0]}, "lh ");
+			load_case(3'b101, i, i[0] ? 0 : {16'h0000, 8'h81 + i[7:0], 8'h80 + i[7:0]}, "lhu");
+			load_case(3'b010, i, i == 0 ? 32'h83828180 : 0, "lw ");
+		end
+
+		$display("  --- an address past the end does not wrap around to 0 ---");
+		begin_program;
+		write_data(0, 32'hAABBCCDD);
+		write_instr(4,  enc_addi(1, 0, 12'h123));
+		write_instr(8,  enc_addi(4, 0, 12'h7FF));             // so x4 must be overwritten
+		write_instr(32, enc_sw(1, 0, 12'h400));               // memory ends at 0x3FF
+		write_instr(36, enc_lw(3, 0, 12'h000));
+		write_instr(40, enc_lw(4, 0, 12'h400));
+		run_program(20);
+		check_val("store past end    ", R[3], 32'hAABBCCDD);
+		check_val("load past end     ", R[4], 32'd0);
+
+		begin_program;                                        // fills all of memory with NOPs
+		write_instr(0, enc_addi(1, 1, 1));
+		run_program(300);                                     // runs off the end at cycle 256
+		check_val("fetch past end    ", R[1], 32'd1);
 		$display("===============================================");
 
 		if (errors == 0)

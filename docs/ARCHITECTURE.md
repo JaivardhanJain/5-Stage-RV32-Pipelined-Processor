@@ -31,8 +31,8 @@ flowchart LR
   is needed for that case (§5.2).
 - Jumps and branches resolve in **EX**, so a taken one must squash the 2 instructions already fetched
   behind it (§5.3).
-- Both memories are byte-addressed and store instruction/data words **little-endian**,
-  matching the RISC-V default: `RAM[n]` holds bits `[7:0]`, `RAM[n+3]` holds bits `[31:24]`.
+- Both memories are block RAM: one 32-bit word per row, so byte address `n` is in `RAM[n / 4]`. Words
+  are **little-endian**, matching the RISC-V default: the lowest address holds bits `[7:0]`.
   (The course scaffold was big-endian; it was flipped before Tier 5 so that sub-word loads
   and any future `riscv-tests` / Spike comparison work against the real convention.)
 
@@ -52,9 +52,9 @@ flowchart LR
 |---|---|---|
 | **`IF_Stage.sv`** | Computes `Next_PC` (priority: `reset` → `flush_en` → `stall` → predicted target or `PC + 4`) and holds the **IF/ID pipeline buffer**. Instantiates `Fetch`, `Instr_Mem` and `Branch_Predictor`. | Owns PC selection — every control-flow change (jump, flush, stall) ultimately lands here. |
 | **`ID_Stage.sv`** | The instruction decoder: maps opcode/`funct3`/`funct7` to an ALU operation, operand-select muxes, write-back mux, and LSU control. Generates immediates, reads the register file, and holds the **ID/EX pipeline buffer**. Instantiates `Register_File` and `Stall_Control`. | The largest and most-edited file. **Adding a new instruction almost always means adding a case here.** |
-| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), works out the real target (the ALU result with bit 0 cleared for `JAL`/`JALR`, a dedicated `PC + offset` adder for branches), sends the result back to train the predictor, and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Divider`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
-| **`Mem_Stage.sv`** | The Load/Store Unit. Gates memory access on `lsu_en & alu_valid & mem_gnt`, selects/extends loaded data, and holds the **MEM/WB pipeline buffer**. | Where load sizing and sign/zero-extension live. It is the **only** place signedness is decided: `DRAM` returns sub-words right-aligned with zeros above, and this stage sign-extends `LB`/`LH` while passing `LBU`/`LHU` through unchanged. Also enforces alignment. |
-| **`WB_Stage.sv`** | Pure combinational mux choosing what gets written to the register file: ALU result, memory result, an immediate (`LUI`), or `PC+4` (`JAL`, `JALR`). Drives `writeback_data` and its valid bit. | The single point where a result becomes architectural state. Its output is also the MEM/WB forwarding source. |
+| **`EX_Stage.sv`** | Holds the two **forwarding muxes** (FA for operand A, FB for operand B), works out the real target (one adder for `JAL`/`JALR`, with bit 0 cleared, and another for branches; neither uses the ALU's result, to keep the multiplier off the next-PC path), sends the result back to train the predictor, and holds the **EX/MEM pipeline buffer**. Instantiates `ALU`, `Divider`, `Comparator` and `Flush_Control`. | Where hazard *resolution* physically happens — the forward muxes select between the register-read value and a bypassed result. |
+| **`Mem_Stage.sv`** | The Load/Store Unit. Gates memory access on `lsu_en & alu_valid & mem_gnt`, picks the store data (§5.1), and holds the **MEM/WB pipeline buffer** — except the loaded word, which block RAM delivers straight to WB. | Tells WB which kind of load it was and which byte its address pointed at. |
+| **`WB_Stage.sv`** | Combinational. Picks the byte or halfword out of the loaded word and extends it, then chooses what gets written to the register file: ALU result, load result, an immediate (`LUI`), or `PC+4` (`JAL`, `JALR`). Drives `writeback_data` and its valid bit. | The single point where a result becomes architectural state, and the MEM/WB forwarding source. Also the **only** place load signedness is decided. |
 
 ### Hazard control
 
@@ -80,8 +80,8 @@ flowchart LR
 
 | File | What it does | Why it's needed |
 |---|---|---|
-| **`Instr_Mem.sv`** | 1 KB byte-addressed instruction memory, read synchronously, assembled little-endian into a 32-bit word. | Holds the test program. The testbench fills `instr_RAM` through its `write_instr(addr, word)` task. |
-| **`DRAM.sv`** | 1 KB byte-addressed data memory, combinational read, little-endian. Implements all five loads (`LB`/`LBU` share an arm, as do `LH`/`LHU` — same address, same bytes). Clocked, byte-enabled write port for `SB`/`SH`/`SW`; misaligned stores are suppressed. | Backing store for load/store instructions. |
+| **`Instr_Mem.sv`** | 1 KB instruction memory in block RAM, one 32-bit word per row, read on the clock edge. A fetch past the end reads 0 (a NOP). | Holds the test program. The testbench fills `instr_RAM` through its `write_instr(addr, word)` task. |
+| **`DRAM.sv`** | 1 KB data memory in block RAM, one 32-bit word per row. Reads return the whole word one clock edge after the request; writes have one enable per byte, for `SB`/`SH`/`SW`. Misaligned and out-of-range stores write nothing. | Backing store for load/store instructions. Despite the name it is not DRAM. |
 
 ### Shared definitions
 
@@ -93,7 +93,7 @@ flowchart LR
 
 | File | What it does | Why it's needed |
 |---|---|---|
-| **`testbench/core_tb.sv`** | Drives clock and reset, loads a test program into `instr_RAM` byte by byte, then checks final register values against expected results via the `check_reg` task. Programs
+| **`testbench/core_tb.sv`** | Drives clock and reset, loads a test program into `instr_RAM`, then checks final register values against expected results via the `check_reg` task. Programs
 are loaded one 32-bit word at a time through the `write_instr` task (`write_data` for data
 memory), which is the single place byte order is expressed on the test side. Prints PASS/FAIL per register and an overall verdict. Dumps `Core_Simulation.vcd`. | The primary regression test. **Self-checking** — it fails loudly rather than requiring waveform inspection. |
 | **`tests/riscv/`** | Runs the official `riscv-tests` rv32ui and rv32um programs. `run.py` builds each one, `riscv_test.h` replaces the CSR/`ECALL` environment, `link.ld` places it at address 0, and `riscv_tb.sv` loads it into both memories and watches for the result store. | Independent of our own tests, so it can catch a misreading of the spec. |
@@ -164,7 +164,7 @@ sitting in the EX/MEM and MEM/WB buffers, and drives two mux selects:
 | `MEM_DATA_WB_SELECT` (5) | forward from MEM/WB **to the store data** | `fw_wb_data`, into `mem_wdata` |
 
 EX/MEM is tested **before** MEM/WB so the newest value wins when a register was written
-twice in flight. Comparisons use `===`/`!==` because decode signals can be high-Z.
+twice in flight.
 
 The last two codes exist because **a store's `rs2` does not go to the ALU.** Operand B
 carries the S-type immediate, so emitting `EX_RESULT_SELECT` on `fb_mux` for a store would
@@ -258,7 +258,7 @@ which:
 
 | `pc_mux` | target | jumped when |
 |---|---|---|
-| `ALU_RESULT` (`JAL`, `JALR`) | ALU: `PC + J_IMM` or `rs1 + I_IMM`, bit 0 cleared | `alu_valid` — always taken |
+| `ALU_RESULT` (`JAL`, `JALR`) | `jump_sum` adder: `PC + J_IMM` or `rs1 + I_IMM`, bit 0 cleared | `alu_valid` — always taken |
 | `BRANCH_RESULT` | adder: `PC + B_IMM` | comparator `valid && result` — only if taken |
 
 `pc_mux` is set in ID and only says what kind of instruction it is. For a branch the decision
@@ -331,27 +331,20 @@ signed multiplier then covers all four instructions, and each picks a half of th
 
 ## 6. Known limitations
 
-- **The instruction at address 0 is skipped after reset.** No fetch is requested during reset, and the
-  PC moves to 4 as soon as it ends. Every program must start with a `NOP`. To be fixed with the
-  move to block RAM (roadmap step 2).
-- **A jump or branch target that is not 4-byte aligned** fetches a misaligned word instead of
-  raising an exception.
+- **A jump or branch target that is not 4-byte aligned** fetches the whole word that contains it
+  instead of raising an exception.
 - **Returns are often mispredicted.** The BTB remembers one target per instruction, so a function
   called from several places usually returns to a different one. A return address stack would
   fix this. CPI is 1.177 (`tests/cpi/`).
 - **MEM→MEM forwarding lengthens the critical path.** The chain `MEM/WB buffer → WB_Stage mux
   → writeback_data → Mem_Stage mux → DRAM.wdata_ip` all settles within one cycle. It buys a
-  bubble on every `lw`/`sw` pair, which is the right trade in simulation; it is worth
-  measuring once Vivado is in the loop.
+  bubble on every `lw`/`sw` pair. It is not the slowest path (next item).
+- **The multiplier limits the clock: 60 MHz after routing** on an xc7z020-1 with 64 KB memories, core
+  only. The slowest path is forwarding → multiplier → EX/MEM buffer, all in one cycle.
 - **Misaligned accesses are silent** rather than raising a trap, since there are no
-  exceptions. A misaligned **load** yields `32'hz` from `Mem_Stage`; a misaligned **store**
+  exceptions. A misaligned **load** yields 0 from `WB_Stage`; a misaligned **store**
   performs no write at all. The asymmetry is deliberate: a check must sit no later than the
   commit point, and for a store that is the memory array itself, so the guard lives in
   `DRAM` rather than in the LSU.
-- **Latent defects in the memory path**, deferred to the synthesis cleanup: `DRAM`'s
-  `default` arm assigns a 32-bit literal to a 24-bit target and leaves `[7:0]` unassigned;
-  `load_data_op` is unassigned when `data_req_ip` is low; `Mem_Stage`'s outer `case` has no
-  `default`, so an unmatched operator silently holds the previous load's value; and that
-  block uses blocking assignments inside a clocked process.
 - **No exception, CSR, or privileged-mode support.** Deliberately out of scope for now.
 - **Memory is a fixed 1-cycle model** — no cache, no miss path, no variable latency.

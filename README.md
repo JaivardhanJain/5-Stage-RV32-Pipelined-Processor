@@ -15,7 +15,7 @@ subset) and has been extended into an RV32IM core with dynamic branch prediction
 instructions are implemented**, datapath and hazard handling alike. `FENCE` executes as a NOP; `ECALL` and `EBREAK` are deliberately
 deferred. Verified in simulation two ways:
 
-- a **257-check self-checking testbench** aimed at this pipeline's hazards
+- a **294-check self-checking testbench** aimed at this pipeline's hazards
 - the official **[riscv-tests](https://github.com/riscv-software-src/riscv-tests) rv32ui
   and rv32um programs: 49 of 49 run pass** (41 + 8), using a custom environment header in place of the CSR and
   `ECALL` setup. Two are skipped: `fence_i` and `ma_data` (misaligned accesses)

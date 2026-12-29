@@ -29,58 +29,41 @@ module Instr_Mem (
   output logic [31:0] instr_data_op           // Read instruction sent to decode 
 );
 
-  // Static parameters to set memory during compile time
+  // Size in bytes. Must be a multiple of 4
   parameter PARAM_MEM_length = 1024;
+  localparam WORDS    = PARAM_MEM_length / 4;
+  localparam IDX_BITS = $clog2(WORDS);
 
-  // Declare Byte Addressed DRAM
-  logic [7:0] instr_RAM [0:PARAM_MEM_length-1];
+  // One 32-bit word per row, because that is how block RAM is built. The address counts bytes, so
+  // dropping its lowest 2 bits gives the row. Little endian (the RISC-V default): the byte at the
+  // lowest address is bits [7:0] of its word.
+  (* ram_style = "block" *) logic [31:0] instr_RAM [0:WORDS-1];
 
-  // Little Endian (matches the RISC-V default): the LSB byte (bits 7:0) is stored at the
-  // lowest address, so instr_RAM[n] holds bits [7:0] and instr_RAM[n+3] holds bits [31:24].
-  // Not Synthesizable but for simulation, create a RAM memory system for access and writes
+  // Start as all zeros. Unlike most initial blocks this one is synthesizable: an FPGA loads block
+  // RAM contents along with the design.
   initial begin
-    for (int i = 0; i < PARAM_MEM_length; i++) 
-      instr_RAM[i] = 0; //initialize the RAM with all zeros
+    for (int i = 0; i < WORDS; i++)
+      instr_RAM[i] = 32'b0;
   end
 
-  // Unmapped fetches read as zero instead of indexing past the end of the array.
-  // A 32-bit fetch spans instr_addr_ip .. instr_addr_ip+3, so the last legal
-  // word address is PARAM_MEM_length-4, not PARAM_MEM_length-1.
-  //
-  // Without this, a program that simply runs out of instructions walks the PC
-  // past the array, the out-of-bounds read returns X, and that X reaches decode
-  // and every downstream waveform -- which costs nothing architecturally (ID's
-  // defaults turn an undecodable instruction into a NOP) but destroys
-  // X-propagation as a debugging signal for the rest of the run.
-  //
-  // Zero is the right filler: opcode 0000000 matches no arm of the decode case,
-  // so it lands in those same defaults and retires as a NOP.
-  logic addr_in_range;
-  assign addr_in_range = (instr_addr_ip <= PARAM_MEM_length - 4);
+  // Block RAM reads on the clock edge: the address goes in before it, the word comes out after it
+  logic [31:0] word_read;
+  logic [31:0] addr_read;                     // the address word_read came from
 
   always_ff @(posedge clock) begin
-    case({mem_en, instr_req_ip})
-      2'b11: begin
-              instr_valid_op <= 1'b1;
-              if (addr_in_range) begin
-                instr_data_op <= {
-                  instr_RAM[instr_addr_ip+3],
-                  instr_RAM[instr_addr_ip+2],
-                  instr_RAM[instr_addr_ip+1],
-                  instr_RAM[instr_addr_ip]
-                };
-              end
-              else begin
-                instr_data_op <= 32'h0;
-              end
-            end
-      default: begin
-                instr_valid_op <= 0;
-                instr_data_op <= 32'bz;
-              end  
-    endcase 
+    instr_valid_op <= mem_en && instr_req_ip;
+
+    if (mem_en && instr_req_ip) begin
+      word_read <= instr_RAM[instr_addr_ip[IDX_BITS+1:2]];
+      addr_read <= instr_addr_ip;
+    end
   end
 
-
+  // A fetch past the end reads 0, which decodes as a NOP. Without this check the row number would
+  // wrap around, and a program that runs off the end would start again from address 0.
+  //
+  // It checks the saved address, after the read. The incoming one is the next PC, which EX works
+  // out last thing in the cycle, so checking it before the read made the core's slowest path longer.
+  assign instr_data_op = (instr_valid_op && addr_read < PARAM_MEM_length) ? word_read : 32'b0;
 
 endmodule

@@ -28,9 +28,6 @@ module Mem_Stage (
   input logic alu_valid_ip,
   input logic [31:0] mem_addr_ip,             // address to access in mem for read/write
 
-  // Input data from DRAM after load
-  input logic [31:0] mem_data_ip,
-
   input logic [31:0] wb_alu_result_pt_ip,
   input logic wb_alu_result_valid_pt_ip,
   input write_back_mux_selector lsu_wb_mux_pt_ip,
@@ -51,9 +48,10 @@ module Mem_Stage (
   output logic [31:0] lsu_pc_addr_pt_op,
   output logic [31:0] lsu_uimmd_pt_op,
 
-  // Output to Decode
+  // Outputs to WB, which picks the loaded byte or halfword out of the word from data memory
   output logic data_req_op,                  // validity of data address request
-  output logic [31:0] load_mem_data_op,      // data from load to sent to decode 
+  output load_store_func_code load_operator_op, // LB, LH, LW, LBU or LHU
+  output logic [1:0] load_offset_op,         // lowest 2 address bits: the byte's position in its word
 
   // Output to Data Memory to inform that valid to read data
   output logic data_addr_valid_op,
@@ -83,39 +81,12 @@ module Mem_Stage (
     lsu_uimmd_pt_op <= lsu_uimmd_pt_ip;
   end
 
-  always @(posedge clock) begin
-    data_req_op = 1'b0;
-
-    if (valid_mem_operation == 1'b1) begin
-      data_req_op = 1'b1;
-      case (lsu_operator_ip)
-        LB: begin
-          load_mem_data_op = $signed(mem_data_ip[7:0]);
-        end
-        LH: begin
-          case (mem_addr_ip[0])
-            1'b0: load_mem_data_op = $signed(mem_data_ip[15:0]);
-            default load_mem_data_op = 32'hz;
-          endcase
-        end
-        LW: begin
-          case (mem_addr_ip[1:0])
-            2'b00: load_mem_data_op = mem_data_ip;
-            default load_mem_data_op = 32'hz;
-          endcase
-        end
-        LBU: begin
-          load_mem_data_op = mem_data_ip;
-        end
-        LHU: begin
-          case(mem_addr_ip[0])
-            1'b0: load_mem_data_op = mem_data_ip;
-            default load_mem_data_op = 32'hz;
-          endcase
-        end
-        default load_mem_data_op = 32'hx;
-      endcase
-    end
+  // The loaded word is not here: block RAM delivers it straight to WB. These say what WB must do
+  // with it: which kind of load it was, and which byte of the word its address pointed at.
+  always_ff @(posedge clock) begin
+    data_req_op      <= valid_mem_operation;
+    load_operator_op <= lsu_operator_ip;
+    load_offset_op   <= mem_addr_ip[1:0];
   end
 
 endmodule

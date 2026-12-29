@@ -33,7 +33,7 @@ module Flush_Control (
   wire branch_taken;
 
   assign branch_taken = comparator_valid && branch_res;
-  assign taken_op = (((pc_mux_ip === ALU_RESULT) && alu_valid) || ((pc_mux_ip === BRANCH_RESULT) && branch_taken)) && ~reset;
+  assign taken_op = (((pc_mux_ip == ALU_RESULT) && alu_valid) || ((pc_mux_ip == BRANCH_RESULT) && branch_taken)) && ~reset;
 
   // Flush only when IF's guess was wrong. EITHER mistake alone is enough:
   //   - wrong direction: guessed taken but it did not jump, or the reverse

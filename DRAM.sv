@@ -32,91 +32,76 @@ module DRAM (
   // Module Outputs
   output logic mem_gnt_op,                    // DRAM is ready to output instruction data to decode (sent to Fetch Unit)
 
-  // Outputs to Decode
-  output logic [31:0] load_data_op            // Data to send to LSU for a load instr.
+  // Output to WB. The whole word at that address, one clock edge after the request.
+  // WB picks the byte or halfword out of it
+  output logic [31:0] load_data_op
 );
 
-  // Static parameters to set memory during compile time
+  // Size in bytes. Must be a multiple of 4
   parameter PARAM_MEM_length = 1024;
-  localparam data_addr = 0;
+  localparam WORDS    = PARAM_MEM_length / 4;
+  localparam IDX_BITS = $clog2(WORDS);
 
-  // Declare Byte Addressed DRAM
-  logic [7:0] data_RAM [0:PARAM_MEM_length-1];
-  logic data_req;
+  // One 32-bit word per row, because that is how block RAM is built. The address counts bytes, so
+  // dropping its lowest 2 bits gives the row. Little endian (the RISC-V default): the byte at the
+  // lowest address is bits [7:0] of its word.
+  (* ram_style = "block" *) logic [31:0] data_RAM [0:WORDS-1];
 
-  // Little Endian (matches the RISC-V default): the LSB byte (bits 7:0) is stored at the
-  // lowest address, so data_RAM[n] holds bits [7:0] and data_RAM[n+3] holds bits [31:24].
-  // Not Synthesizable but for simulation, create a RAM memory system for access and writes
+  // Start as all zeros. Unlike most initial blocks this one is synthesizable: an FPGA loads block
+  // RAM contents along with the design.
   initial begin
-    for (int i = 0; i < PARAM_MEM_length; i++) 
-      data_RAM[i] = 0; //initialize the RAM with all zeros
+    for (int i = 0; i < WORDS; i++)
+      data_RAM[i] = 32'b0;
   end
 
   // Signal to Fetch Unit that memory is ready or not
-  assign mem_gnt_op = mem_en ? 1 : 0;
-  assign data_req = data_req_ip;
+  assign mem_gnt_op = mem_en;
 
-  // Read Addr. Port 1 for load data
-  always @(*) begin
-    if (data_req_ip == 1'b1) begin
-      // address is aligned so can just read directly by adding
-      case (lsu_operator)
-        LB: begin
-          load_data_op[7:0]  = data_RAM[data_addr + data_addr_ip];
-          load_data_op[31:8] = 24'b0;
-        end
-        LH: begin
-          load_data_op[7:0]   = data_RAM[data_addr + data_addr_ip];
-          load_data_op[15:8]  = data_RAM[data_addr + data_addr_ip + 1];
-          load_data_op[31:16] = 16'b0;
-        end
-        LW: begin
-          load_data_op[7:0]   = data_RAM[data_addr + data_addr_ip];
-          load_data_op[15:8]  = data_RAM[data_addr + data_addr_ip + 1];
-          load_data_op[23:16] = data_RAM[data_addr + data_addr_ip + 2];
-          load_data_op[31:24] = data_RAM[data_addr + data_addr_ip + 3];
-        end
-        LBU: begin
-          load_data_op[7:0]  = data_RAM[data_addr + data_addr_ip];
-          load_data_op[31:8] = 24'b0;
-        end
-        LHU: begin
-          load_data_op[7:0]   = data_RAM[data_addr + data_addr_ip];
-          load_data_op[15:8]  = data_RAM[data_addr + data_addr_ip + 1];
-          load_data_op[31:16] = 16'b0;
-        end
-        default: 
-          load_data_op = 32'bz;
-      endcase
+  // Without the range check the row number would wrap around, so a store past the end would
+  // overwrite a word near address 0.
+  logic addr_in_range;
+  logic [IDX_BITS-1:0] row;
+  assign addr_in_range = (data_addr_ip < PARAM_MEM_length);
+  assign row = data_addr_ip[IDX_BITS+1:2];
+
+  // Stores. A row is 4 bytes but SB and SH change only 1 or 2 of them, so each byte has its own
+  // write enable. The data is copied into every position it could go to, and the enables choose
+  // which copy is written. A misaligned store enables nothing.
+  logic [3:0]  byte_en;
+  logic [31:0] wdata_aligned;
+
+  always_comb begin
+    byte_en = 4'b0000;
+    wdata_aligned = wdata_ip;
+    case (lsu_operator)
+      SB: begin
+        byte_en = 4'b0001 << data_addr_ip[1:0];
+        wdata_aligned = {4{wdata_ip[7:0]}};
+      end
+      SH: begin
+        if (data_addr_ip[0] == 1'b0) byte_en = data_addr_ip[1] ? 4'b1100 : 4'b0011;
+        wdata_aligned = {2{wdata_ip[15:0]}};
+      end
+      SW: begin
+        if (data_addr_ip[1:0] == 2'b00) byte_en = 4'b1111;
+      end
+      default: byte_en = 4'b0000;           // loads write nothing
+    endcase
+  end
+
+  always_ff @(posedge clock) begin
+    if (data_req_ip && addr_in_range) begin
+      for (int b = 0; b < 4; b++)
+        if (byte_en[b]) data_RAM[row][8*b +: 8] <= wdata_aligned[8*b +: 8];
     end
   end
 
-  // Write Addr and Data.
-  always @(posedge clock) begin
+  // Loads. The word comes out after the clock edge, when the load has moved on to WB. This output
+  // is therefore the MEM/WB register for loaded data, so Mem_Stage must not register it again.
+  always_ff @(posedge clock) begin
     if (data_req_ip) begin
-      case (lsu_operator)
-        SB: begin
-          data_RAM[data_addr + data_addr_ip] <= wdata_ip[7:0];
-        end
-        SH: begin
-          case (data_addr_ip[0])
-            1'b0: begin
-              data_RAM[data_addr + data_addr_ip]     <= wdata_ip[7:0];
-              data_RAM[data_addr + data_addr_ip + 1] <= wdata_ip[15:8];
-            end
-          endcase
-        end
-        SW: begin
-          case (data_addr_ip[1:0])
-            2'b0: begin
-              data_RAM[data_addr + data_addr_ip]     <= wdata_ip[7:0];
-              data_RAM[data_addr + data_addr_ip + 1] <= wdata_ip[15:8];
-              data_RAM[data_addr + data_addr_ip + 2] <= wdata_ip[23:16];
-              data_RAM[data_addr + data_addr_ip + 3] <= wdata_ip[31:24];
-            end
-          endcase
-        end
-      endcase
+      if (addr_in_range) load_data_op <= data_RAM[row];
+      else               load_data_op <= 32'b0;
     end
   end
 

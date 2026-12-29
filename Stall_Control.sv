@@ -47,7 +47,7 @@ module Stall_Control (
     case(ID_instr_opcode_ip) 
 
       OPCODE_OP: begin
-        if (EX_instr_opcode_ip === OPCODE_LOAD && (ID_src1_addr_ip === EX_reg_dest_ip || ID_src2_addr_ip === EX_reg_dest_ip) && EX_reg_dest_ip !== 0) begin
+        if (EX_instr_opcode_ip == OPCODE_LOAD && (ID_src1_addr_ip == EX_reg_dest_ip || ID_src2_addr_ip == EX_reg_dest_ip) && EX_reg_dest_ip != 0) begin
           stall_op = 1'b1;
         end 
 
@@ -61,20 +61,20 @@ module Stall_Control (
 
       OPCODE_OPIMM, OPCODE_LOAD, OPCODE_JALR: begin
         //load to use stall functionaliity
-        if (EX_instr_opcode_ip === OPCODE_LOAD && (ID_src1_addr_ip === EX_reg_dest_ip) && EX_reg_dest_ip !== 0) begin
+        if (EX_instr_opcode_ip == OPCODE_LOAD && (ID_src1_addr_ip == EX_reg_dest_ip) && EX_reg_dest_ip != 0) begin
           stall_op = 1'b1;
         end 
       end
 
       OPCODE_STORE: begin
         //load to store stall functionality
-        if ((EX_instr_opcode_ip === OPCODE_LOAD) && (ID_src1_addr_ip === EX_reg_dest_ip) && EX_reg_dest_ip !== 0) begin
+        if ((EX_instr_opcode_ip == OPCODE_LOAD) && (ID_src1_addr_ip == EX_reg_dest_ip) && EX_reg_dest_ip != 0) begin
           stall_op = 1'b1;
         end
       end
 
       OPCODE_BRANCH: begin
-        if (EX_instr_opcode_ip === OPCODE_LOAD && (ID_src1_addr_ip === EX_reg_dest_ip || ID_src2_addr_ip === EX_reg_dest_ip) && EX_reg_dest_ip !== 0) begin
+        if (EX_instr_opcode_ip == OPCODE_LOAD && (ID_src1_addr_ip == EX_reg_dest_ip || ID_src2_addr_ip == EX_reg_dest_ip) && EX_reg_dest_ip != 0) begin
           stall_op = 1'b1;
         end 
       end
@@ -96,11 +96,11 @@ module Stall_Control (
   // two negated terms are those suppressions, and each needs its stage's enable:
   // matching the address of an instruction that writes nothing suppresses a
   // stall that was genuinely required.
-  assign src1_used    = (ID_src1_addr_ip === WB_reg_dest_ip) && ID_src1_addr_ip !== 0
-                      && !(ID_src1_addr_ip === EX_reg_dest_ip  && EX_write_en)
-                      && !(ID_src1_addr_ip === LSU_reg_dest_ip && LSU_write_en);
-  assign src2_used    = (ID_src2_addr_ip === WB_reg_dest_ip) && ID_src2_addr_ip !== 0
-                      && !(ID_src2_addr_ip === EX_reg_dest_ip  && EX_write_en)
-                      && !(ID_src2_addr_ip === LSU_reg_dest_ip && LSU_write_en);
+  assign src1_used    = (ID_src1_addr_ip == WB_reg_dest_ip) && ID_src1_addr_ip != 0
+                      && !(ID_src1_addr_ip == EX_reg_dest_ip  && EX_write_en)
+                      && !(ID_src1_addr_ip == LSU_reg_dest_ip && LSU_write_en);
+  assign src2_used    = (ID_src2_addr_ip == WB_reg_dest_ip) && ID_src2_addr_ip != 0
+                      && !(ID_src2_addr_ip == EX_reg_dest_ip  && EX_write_en)
+                      && !(ID_src2_addr_ip == LSU_reg_dest_ip && LSU_write_en);
   
 endmodule

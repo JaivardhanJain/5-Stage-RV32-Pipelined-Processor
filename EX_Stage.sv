@@ -103,6 +103,7 @@ module EX_Stage (
   // What this instruction really did, to compare against the guess
   logic taken;                    // did it really jump? From Flush_Control
   logic [31:0] actual_target;     // where it goes if it jumps
+  logic [31:0] jump_sum;          // JAL/JALR target, from its own adder (below)
 
   logic [31:0] mem_wdata;
 
@@ -122,7 +123,7 @@ module EX_Stage (
     case (pc_mux_ip) 
       ALU_RESULT: begin
         next_PC_addr_valid_op = alu_valid;
-        actual_target = {alu_result[31:1], 1'b0};
+        actual_target = {jump_sum[31:1], 1'b0};   // not alu_result, see jump_sum
       end
       BRANCH_RESULT: begin
         next_PC_addr_valid_op = comparator_res_valid;
@@ -181,6 +182,12 @@ module EX_Stage (
       default: alu_operand_b = alu_operand_b_ip;
     endcase
   end
+
+  // JAL (PC + offset) and JALR (rs1 + offset) targets. The ALU works out the same sum,
+  // but its result mux also carries the multiplier. Taking the target from there made
+  // the next PC wait for a multiply, which no jump ever does, and that was the slowest
+  // path in the core. A separate adder removes it: 45 -> 60 MHz, same CPI.
+  assign jump_sum = alu_operand_a + alu_operand_b;
 
   //Forward Values stored in Mem from stores to EX/MEM buffer
   always @(*) begin

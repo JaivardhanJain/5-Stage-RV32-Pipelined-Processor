@@ -33,19 +33,12 @@ module Fetch(
   // Internal Signals
   logic [31:0] PC, Next_PC;               // need 8 bits to encode 0-255 for DRAM access but for 32 bit address
 
-  assign Instr_or_Data_op = 0;            // drive low to inform memory that request if for instruction
   assign pc_addr = PC;
 
-  always @(*) begin
-    if (reset == 1'b1) begin
-      instr_addr_op = 0;
-      instr_req_op = 0;
-    end
-    else begin
-      instr_addr_op = Next_PC_ip;
-      instr_req_op = 1;
-    end
-  end
+  // Request on every cycle, including during reset. Next_PC is 0 then, so the instruction at address
+  // 0 is already read when reset ends. Without that request the first instruction was skipped.
+  assign instr_addr_op = Next_PC_ip;
+  assign instr_req_op  = 1'b1;
 
   // Output the actual PC addr to the IF Stage Pipeline buffer
   always_ff @(posedge clock) begin

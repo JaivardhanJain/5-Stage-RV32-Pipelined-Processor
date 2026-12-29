@@ -47,12 +47,12 @@ module FWD_Control (
 
   assign EX_MEM_RegWrite_en = (EX_MEM_wb_mux_ip == NO_WRITEBACK) ? 1'b0 : 1'b1;
   assign MEM_WB_RegWrite_en = (MEM_WB_wb_mux_ip == NO_WRITEBACK) ? 1'b0 : 1'b1;
-  assign src1_uses_ex       = (ID_dest_rs1_ip === EX_MEM_dest_ip) && ID_dest_rs1_ip !== 0;
-  assign src2_uses_ex       = (ID_dest_rs2_ip === EX_MEM_dest_ip) && ID_dest_rs2_ip !== 0;
-  assign src1_uses_mem      = (ID_dest_rs1_ip === MEM_WB_dest_ip) && ID_dest_rs1_ip !== 0;
-  assign src2_uses_mem      = (ID_dest_rs2_ip === MEM_WB_dest_ip) && ID_dest_rs2_ip !== 0;
+  assign src1_uses_ex       = (ID_dest_rs1_ip == EX_MEM_dest_ip) && ID_dest_rs1_ip != 0;
+  assign src2_uses_ex       = (ID_dest_rs2_ip == EX_MEM_dest_ip) && ID_dest_rs2_ip != 0;
+  assign src1_uses_mem      = (ID_dest_rs1_ip == MEM_WB_dest_ip) && ID_dest_rs1_ip != 0;
+  assign src2_uses_mem      = (ID_dest_rs2_ip == MEM_WB_dest_ip) && ID_dest_rs2_ip != 0;
   assign store_in_mem       = MEM_lsu_en_ip && (MEM_lsu_operator_ip == SB || MEM_lsu_operator_ip == SH || MEM_lsu_operator_ip == SW);
-  assign mem_wdata_mux_op   = MEM_WB_RegWrite_en && store_in_mem && (MEM_src2_addr_ip === MEM_WB_dest_ip) && MEM_src2_addr_ip !== 0;
+  assign mem_wdata_mux_op   = MEM_WB_RegWrite_en && store_in_mem && (MEM_src2_addr_ip == MEM_WB_dest_ip) && MEM_src2_addr_ip != 0;
 
   always @(*) begin
     fa_mux_op = ORIGINAL_SELECT;

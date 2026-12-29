@@ -41,8 +41,9 @@ module Core (
 
 	// Load/Store Mem Signals
 	logic [31:0] DRAM_wdata;
-	logic [31:0] DRAM_load_mem_data;										// data from DRAM after a load to sent to LSU for sign extensions and such
-	logic [31:0] load_mem_data; 												// data from LSU to Decode after a load instr.
+	logic [31:0] DRAM_load_mem_data;                                        // word read by a load, from DRAM straight to WB
+	load_store_func_code lsu_load_operator;                                 // which load is in WB, so it can size and extend that word
+	logic [1:0] lsu_load_offset;                                            // which byte of the word its address pointed at
 	logic mem_data_req_valid;														// Validity of request sent to mem for store/load
 
 	// ALU Signals 
@@ -346,9 +347,6 @@ module Core (
 		.alu_valid_ip(ex_alu_result_valid_pt),
 		.mem_addr_ip(ex_alu_result_pt),
 
-		// Inputs from DRAM
-		.mem_data_ip(DRAM_load_mem_data),
-
 		// Store-data path: the buffered value, the WB value, and the select
 		.mem_wdata_pt_ip(ex_DRAM_wdata),
 		.fw_wb_data_ip(writeback_data),
@@ -369,9 +367,10 @@ module Core (
 		.lsu_pc_addr_pt_op(lsu_instr_pc_addr_pt),
 		.lsu_uimmd_pt_op(lsu_uimmd_pt),
 
-		// Output to Decode
+		// Outputs to WB, which sizes and extends the loaded word
 		.data_req_op(mem_data_req_valid),
-		.load_mem_data_op(load_mem_data),
+		.load_operator_op(lsu_load_operator),
+		.load_offset_op(lsu_load_offset),
 
 		// Output to Main Memory
 		.data_addr_valid_op(valid_mem_data_addr),
@@ -399,7 +398,7 @@ module Core (
 		//Outputs 
 		.mem_gnt_op(mem_gnt_req),
 
-		// Outputs to Decode
+		// Output to WB
 		.load_data_op(DRAM_load_mem_data)
 	);
 
@@ -412,8 +411,10 @@ module Core (
  		.WB_alu_result_ip(lsu_alu_result_pt),
   	.WB_alu_result_valid_ip(lsu_alu_result_valid_pt),
 
-  	.WB_mem_result_ip(load_mem_data),
+  	.WB_mem_word_ip(DRAM_load_mem_data),
   	.WB_mem_result_valid_ip(mem_data_req_valid),
+  	.WB_load_operator_ip(lsu_load_operator),
+  	.WB_load_offset_ip(lsu_load_offset),
 
   	.WB_immediate_ip(lsu_uimmd_pt),
   	.WB_pc_ip(lsu_instr_pc_addr_pt),

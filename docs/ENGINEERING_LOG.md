@@ -7,6 +7,145 @@ already has the diff. Bugs are worth more words than features.
 
 ---
 
+## 2026-12-29 — A separate adder for jump targets: 45 to 60 MHz
+
+**Changed:** `EX_Stage.sv` only. `JAL` and `JALR` targets come from a new adder, `jump_sum`, instead of
+`alu_result`.
+
+| 64 KB memories, after routing | WNS | MHz | LUTs | CPI |
+|---|---|---|---|---|
+| part 2b (below) | -10.367 | 44.7 | 3469 | 1.177 |
+| **with the jump adder** | **-4.756** | **59.7** | 3453 | 1.177 |
+
+Same setup as part 2b: Vivado 2020.2, xc7z020clg484-1, core only, 12 ns target (not met), one run each.
+The gain is far larger than the 1 MHz or so that placement luck could explain. The run used a scratch
+copy with the same logic. Still 0 latches.
+
+**The problem.** The timing report showed forwarding → multiplier → ALU result mux → jump target →
+flush check → next PC, all in one cycle. No instruction uses that whole path: a multiply never jumps,
+and a jump never multiplies. But both share the `alu_result` bus, and the timing tool looks at
+the wires, not at which instructions can happen, so it had to allow for it.
+
+**The fix.** A jump only needs `alu_operand_a + alu_operand_b`, so it gets its own adder on the same
+forwarded operands. The ALU still works out the same sum, but nothing uses it for the target.
+
+**Alternatives.**
+
+- **Split the multiplier across EX and MEM.** It also shortens this path, but a product needed by the
+  next instruction would cost a stall. It is still the next step if more speed is needed.
+- **Tell Vivado to ignore the path** (a false path constraint). That costs no hardware, but nothing
+  checks that the claim stays true if the design changes.
+
+**What is slowest now.** Forwarding → multiplier → EX/MEM buffer, 16.75 ns. Paths starting at a loaded
+word are just as slow.
+
+**Checks on the real files:** `core_tb` 294/294, riscv-tests 49/49, CPI still 13022 cycles, random
+programs 40/40.
+
+---
+
+## 2026-12-29 — Synthesis clean-up, part 2b: block RAM
+
+**Result:** both memories are now real block RAM, with the same CPI. The clock got slower.
+
+| Check | Result |
+|---|---|
+| `core_tb` | 294/294, up from 257. Phases 1-9 print the same output as before |
+| riscv-tests | 49/49 |
+| CPI | 1.177, still 13022 cycles |
+| random programs without a leading `NOP` | 40/40. 9 of 40 failed before |
+
+### Design decisions
+
+- **The block RAM's output is the MEM/WB register for loads.** Block RAM returns data a clock edge
+  after the address. There was already a register at that point, so the RAM takes its place, and
+  picking the byte and extending the sign moves from MEM to WB. Loads reach WB in the same cycle as
+  before, so forwarding and stalls did not change. The alternative was sending the address at the end
+  of EX, before the EX/MEM register, which adds the RAM's address setup to the slowest stage.
+- **One 32-bit word per row, with four byte enables.** Block RAM is built this way. `SB` copies its
+  byte into all four positions and enables one of them, so no shifter is needed.
+- **Addresses past the end are checked.** Only some address bits pick the row, so otherwise a store
+  past the end would overwrite a word near address 0.
+
+### Bug fixed: the instruction at address 0 never ran
+
+`Fetch` sent no request during reset, and the PC moved to 4 as soon as reset ended. It now requests on
+every cycle. The next PC is 0 during reset, so instruction 0 is already read when reset ends.
+
+### Mistake: a check in the wrong place
+
+The first version compared the fetch address with the memory size **before** the read. That address is
+the next PC, the last thing EX works out, so the comparison went on the end of the slowest path. It
+now checks the saved address after the read, where there is plenty of time. Every simulation gave the
+same result for both versions; only the timing report showed the difference.
+
+### Synthesis result
+
+Vivado 2020.2, xc7z020clg484-1, core only, after routing, 12 ns target (not met). MHz is
+1 / (12 ns - WNS):
+
+| | WNS | MHz | LUTs | block RAMs | latches |
+|---|---|---|---|---|---|
+| after 2a, small stand-in memories | -7.604 | 51.0 | 3512 | 2 | 0 |
+| 2b, first version, 64 KB each | -11.428 | 42.7 | 3473 | 32 | 0 |
+| **2b, 64 KB each** | **-10.367** | **44.7** | 3469 | 32 | 0 |
+| 2b, 8 KB each | -9.509 | 46.5 | 3465 | 4 | 0 |
+
+Each row is one run, so differences of about 1 MHz could be placement luck. The memories here were
+filled from a file and kept with `dont_touch`, because `Core` has no outputs.
+
+**Why it is slower.** With 8 KB the slowest path starts at the loaded word, which is the price of
+moving the byte selection to WB. With 64 KB, paths from the forwarding logic are just as slow. All of
+them then go through the multiplier and on to the next PC.
+
+### Testing the tests
+
+Phase 10 covers the first instruction, every byte lane for all loads and stores, and addresses past
+the end. All 20 injected memory bugs are caught. Phases 1-9 alone miss 7 of them.
+
+A side effect: 64 KB memories now compile in under a second in Icarus. Before, they did not finish in
+two minutes, because the old read block was sensitive to every byte.
+
+---
+
+## 2026-12-28 — Synthesis clean-up, part 2a: no latches
+
+**Changed** only what hardware cannot build. Behaviour is identical: `core_tb` prints the same output,
+all 49 riscv-tests take the same number of cycles, and the CPI run is still 13022 cycles.
+
+| Problem | Where | Fix |
+|---|---|---|
+| **Latches** | immediates and operand muxes in `ID_Stage`, load read in `DRAM` | give every output a value on every path |
+| High-Z (`'bz`) and `'x` values | `ID_Stage`, `DRAM`, `Instr_Mem`, `Mem_Stage`, `WB_Stage` | 0. FPGA wires cannot float |
+| `===` and `!==` | `FWD_Control`, `Flush_Control`, `Stall_Control` | `==` and `!=`, safe once nothing is high-Z |
+| `=` in a clocked block | `Mem_Stage` | `<=`, so the result does not depend on simulation order |
+
+**Why there were latches.** Each immediate was set only inside its own `case` arm, so for any other
+instruction it had to keep its old value. Holding a value without a clock is a latch. They are now
+continuous assigns. The blocks use `always_comb`, which lets tools warn if a latch comes back.
+
+### Synthesis result
+
+Vivado 2020.2, xc7z020clg484-1, core only, with stand-in memories:
+
+| | latches | flip-flops | LUTs | DSPs |
+|---|---|---|---|---|
+| gshare core, before the clean-up (after routing) | 95 | 2301 | 3391 | 4 |
+| RV32IM core, after it (synthesis only) | **0** | 2338 | 3487 | 4 |
+
+The two rows are different stages of the flow and the second core also has the divider, so only the
+latch column is a fair comparison. `DRAM` and `Instr_Mem` were synthesized on their own: 0 latches.
+
+**`DRAM` cannot stay as it is.** Just 64 bytes of it took 512 flip-flops and 2713 LUTs, nearly as many as
+the whole core, because a combinational read cannot use block RAM. That is part 2b, above.
+
+### A result that meant nothing
+
+The first run also said 0 latches, but of an empty design. `Core` has no outputs, so Vivado removed all
+of it. Counting flip-flops next to the latches shows the difference.
+
+---
+
 ## 2026-12-28 — M extension: the core is RV32IM
 
 **Added** `MUL`, `MULH`, `MULHSU` and `MULHU` in the ALU (2026-12-26), then `Divider.sv` for `DIV`,

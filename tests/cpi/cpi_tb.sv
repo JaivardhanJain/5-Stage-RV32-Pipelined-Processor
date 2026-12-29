@@ -19,7 +19,7 @@
 module cpi_tb;
 	import CORE_PKG::*;
 
-	localparam MEM_BYTES  = 8192;            // see riscv_tb.sv before raising this
+	localparam MEM_BYTES  = 8192;            // a multiple of 4
 	localparam MAX_CYCLES = 200000;
 
 	typedef enum {NONE, LOAD_USE, WRITE_BACK, BRANCH, JUMP} cause_t;
@@ -51,9 +51,9 @@ module cpi_tb;
 		#1;                                    // after the memories zero themselves
 		for (int i = 0; i < MEM_BYTES; i++) image[i] = 8'h00;
 		$readmemh(hex, image);
-		for (int i = 0; i < MEM_BYTES; i++) begin
-			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i] = image[i];
-			core_proc.MainMemory.data_RAM[i] = image[i];
+		for (int i = 0; i < MEM_BYTES; i += 4) begin   // the memories hold one word per row
+			core_proc.InstructionFetch_Module.InstructionMemory.instr_RAM[i/4] = {image[i+3], image[i+2], image[i+1], image[i]};
+			core_proc.MainMemory.data_RAM[i/4] = {image[i+3], image[i+2], image[i+1], image[i]};
 		end
 		repeat (4) @(negedge clk);
 		reset = 1'b0;                          // never change reset on a posedge
@@ -65,7 +65,7 @@ module cpi_tb;
 	logic [4:0]  ex_rd, id_rs1, id_rs2;
 	logic        stall, flush, ex_real, rs2_in_ex, load_use;
 
-	assign ex_op   = core_proc.fwd_instr_opcode;             // not usable to spot bubbles: a killed fetch decodes as z
+	assign ex_op   = core_proc.fwd_instr_opcode;             // not usable to spot bubbles: a killed fetch decodes as 0
 	assign ex_pc   = core_proc.id_instr_pc_addr_pt;
 	assign ex_rd   = core_proc.id_write_addr_reg_op;
 	assign id_op   = core_proc.InstructionDecode_Module.valid_instr_to_decode[6:0];

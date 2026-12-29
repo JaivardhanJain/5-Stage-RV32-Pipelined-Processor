@@ -159,16 +159,29 @@ module ID_Stage (
   pc_mux pc_mux_inter;
 
 
-  assign valid_instr_to_decode = instr_data_valid_ip ? instr_data_ip : 32'bz;
+  // An empty slot decodes as 0. Opcode 0000000 matches no arm of the case below, so it
+  // does nothing. (This was 32'bz, but an FPGA has no high-Z wires inside the chip.)
+  assign valid_instr_to_decode = instr_data_valid_ip ? instr_data_ip : 32'b0;
 
-  always @(*) begin
+  // Immediates. Each is just the instruction's bits rearranged, so they are always
+  // worked out, whatever the instruction is. They used to be set only inside their own
+  // case arm: for every other instruction they had to REMEMBER their old value, which
+  // synthesis can only build as a latch.
+  assign J_IMM = $signed({valid_instr_to_decode[31], valid_instr_to_decode[19:12], valid_instr_to_decode[20], valid_instr_to_decode[30:21], 1'b0});
+  assign U_IMM = {valid_instr_to_decode[31:12], {12{1'b0}}};
+  assign S_IMM = {valid_instr_to_decode[31:25], valid_instr_to_decode[11:7]};
+  assign B_IMM = {valid_instr_to_decode[31], valid_instr_to_decode[7], valid_instr_to_decode[30:25], valid_instr_to_decode[11:8], 1'b0};
+
+  // always_comb, not always @(*): it states that this block must not remember
+  // anything, so tools warn if a latch ever creeps back in.
+  always_comb begin
     alu_operator = ALU_NOP; // Default assignment
 
     operand_a_select = OPA_NOP;
     operand_b_select = OPB_NOP;
 
     writeback_mux = NO_WRITEBACK;
-    mem_wdata = 32'bz;       // data to send to mem for store 
+    mem_wdata = 32'b0;       // data to send to mem for store 
 
     en_lsu = 1'b0;
     lsu_operator = LW; // Default Assignment. Fine as long as LSU is not enabled 
@@ -176,7 +189,7 @@ module ID_Stage (
     // Comparator defaults 
     comparator_func = COMP_BEQ; // default but not enabled comparator 
     comparator_en = 1'b0;
-    pc_branch_offset = 32'bz;
+    pc_branch_offset = 32'b0;
 
     // PC Defaults
     pc_mux_inter = NEXTPC;   // Set the PC Mux
@@ -253,9 +266,6 @@ module ID_Stage (
         pc_mux_inter = ALU_RESULT;
         writeback_mux = READ_PC4;
 
-        // Form the J-Immedate encoding
-        J_IMM = $signed({valid_instr_to_decode[31], valid_instr_to_decode[19:12], valid_instr_to_decode[20], valid_instr_to_decode[30:21], 1'b0});
-
         alu_operator = ALU_ADD;
         operand_a_select = PC;
         operand_b_select = J_IMMD;
@@ -271,7 +281,6 @@ module ID_Stage (
       end
 
       OPCODE_AUIPC: begin
-        U_IMM = {valid_instr_to_decode[31:12], {12{1'b0}}};
         writeback_mux = READ_ALU_RESULT;
 
         alu_operator = ALU_ADD;
@@ -280,7 +289,6 @@ module ID_Stage (
       end
 
       OPCODE_LUI: begin
-        U_IMM = {valid_instr_to_decode[31:12], {12{1'b0}}};
         writeback_mux = READ_ALU_RESULT;
 
         alu_operator = ALU_ADD;
@@ -290,8 +298,6 @@ module ID_Stage (
 
       OPCODE_STORE: begin
         en_lsu = 1'b1;
-
-        S_IMM = {valid_instr_to_decode[31:25], valid_instr_to_decode[11:7]};
 
         operand_a_select = REG_A;
         operand_b_select = S_IMMD;
@@ -312,8 +318,6 @@ module ID_Stage (
 
       OPCODE_BRANCH: begin
         comparator_en = 1'b1;
-
-        B_IMM = {valid_instr_to_decode[31], valid_instr_to_decode[7], valid_instr_to_decode[30:25], valid_instr_to_decode[11:8], 1'b0};
 
         operand_a_select = REG_A;
         operand_b_select = REG_B;
@@ -340,27 +344,28 @@ module ID_Stage (
 
   
 
-  // Assign a and b operands to ALU 
-  always @(*) begin
+  // Assign a and b operands to ALU. The default arms give every case a value, so
+  // nothing has to be remembered (no latch).
+  always_comb begin
     case(operand_a_select)
-      OPA_NOP: alu_operand_a_ex = 32'bz;
       REG_A: alu_operand_a_ex = regfile_a_out;
       PC: alu_operand_a_ex = pc;
       PC4: alu_operand_a_ex = pc + 4;
       ZERO: alu_operand_a_ex = 32'b0;
+      default: alu_operand_a_ex = 32'b0;   // OPA_NOP: operand not used
     endcase
   end
 
   // assign alu_operand_a_ex_op = regfile_a_out;
 
-  always @(*) begin
+  always_comb begin
     case(operand_b_select)
       REG_B: alu_operand_b_ex = regfile_b_out;
       I_IMMD: alu_operand_b_ex = $signed(valid_instr_to_decode[I_IMM_MSB:I_IMM_LSB]);
       J_IMMD: alu_operand_b_ex = J_IMM;
       U_IMMD: alu_operand_b_ex = U_IMM;
       S_IMMD: alu_operand_b_ex = $signed(S_IMM);
-      OPB_NOP: alu_operand_b_ex = 32'bz;
+      default: alu_operand_b_ex = 32'b0;   // OPB_NOP: operand not used
     endcase
   end
 

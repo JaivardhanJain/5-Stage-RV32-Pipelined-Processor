@@ -53,18 +53,17 @@ README). They and `core_tb` catch different bugs, so both must pass.
 
 ## Conventions that will trip you up
 
-- **Start every program with a NOP.** The instruction at address 0 is never executed after reset
-  (ARCHITECTURE §6).
 - **Signal prefixes name the pipeline buffer a signal exits, not the stage the instruction is
   in.** `id_write_addr_reg_op` is the ID/EX buffer output — the destination register of the
   instruction now in **EX**. Full table in `ARCHITECTURE.md §3`.
 - Suffixes: `_ip` = input port, `_op` = output port, `_pt` = pass-through.
-- Instruction and data memories are **byte-addressed, little-endian** (the RISC-V default):
-  `RAM[n]` holds bits `[7:0]`, `RAM[n+3]` holds bits `[31:24]`. The testbench loads programs
+- Instruction and data memories hold **one 32-bit word per row, little-endian**: byte address `n` is
+  in `RAM[n / 4]`. A read takes one clock edge, as in block RAM. The testbench loads programs
   with the `write_instr(addr, word)` task — pass the 32-bit word, never individual bytes.
-  Byte order appears in exactly three places: `Instr_Mem.sv`, `DRAM.sv`, and those tasks.
-- `===` / `!==` are used deliberately, because decode signals can be high-Z. (These are
-  simulation-only operators and will need replacing before synthesis.)
+  Byte position within a word matters in two places: the store enables in `DRAM.sv` and the load
+  sizing in `WB_Stage.sv`.
+- No `===` / `!==`, `'z` or `'x` in the design files: they exist only in simulation. An unused value is 0.
+- Combinational blocks give every output a value on every path, so that no latch is inferred.
 - `$signed()` is required wherever an operation is signed — the operands are declared
   `logic [31:0]` (unsigned), so `>>>` alone does *not* produce an arithmetic shift.
 

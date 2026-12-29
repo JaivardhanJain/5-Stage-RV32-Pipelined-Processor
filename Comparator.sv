@@ -36,9 +36,9 @@ module Comparator (
 
   /*
    * The enable is applied ONCE, before the case, rather than inside every arm.
-   * comparator_func_ip defaults to COMP_BEQ for every non-branch instruction and
-   * the operand muxes drive 32'bz when OPB_NOP selects them, so an ungated
-   * equality test would yield x on most cycles. Gating here -- not at the
+   * comparator_func_ip defaults to COMP_BEQ for every non-branch instruction, so
+   * an ungated equality test would report a taken branch whenever the operands of
+   * some other instruction happened to match. Gating here -- not at the
    * consumer -- means Flush_Control cannot get this wrong, and neither can
    * anything added later.
    *

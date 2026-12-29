@@ -14,7 +14,7 @@ One demo and one main number: "X times faster than software on the same core."
 | Step | What | Finished when | Hours |
 |---|---|---|---|
 | ~~1~~ | ~~Finish the 2-bit predictor + BTB (Phase C)~~ | ✅ **done** 2026-12-24, CPI 1.564 → 1.216, then 1.177 with gshare | |
-| 2 | Synthesis cleanup and block RAM | synthesizes with no latches, suites still pass | 12–18 |
+| ~~2~~ | ~~Synthesis cleanup and block RAM~~ | ✅ **done** 2026-12-29, no latches, 60 MHz | |
 | 3 | Basic SoC: address decoder, memory-mapped UART and timer, C firmware | C "hello" prints from the ZedBoard | 23–38 |
 | ~~4~~ | ~~M extension (Phase B)~~ | ✅ **done** 2026-12-28, all 8 `rv32um` tests pass | |
 | 5 | Machine-mode CSRs, traps, timer and external interrupts, performance counters | a C program handles a timer interrupt | 15–25 |
@@ -22,7 +22,7 @@ One demo and one main number: "X times faster than software on the same core."
 | 7 | Instruction and data caches | hit rates and CPI measured, before and after | 25–40 |
 | 8 | Systolic array with DMA and a "done" interrupt | array results match software | 35–55 |
 | 9 | Neural network demo | speedup measured on the board | 12–20 |
-| | **Remaining** | | **~137–221** |
+| | **Remaining** | | **~125–203** |
 
 The hours are estimates, not measurements. The FPGA and cache steps are the least certain.
 
@@ -34,11 +34,11 @@ main result, and the array does not need caches.
 
 ### Notes for each step
 
-- **Step 2.** Replace the `32'bz` defaults and `===`, and fix the latch in `DRAM.sv`'s read block.
-  Reorganize both memories as 32-bit words with byte enables. `DRAM.sv` reads combinationally,
-  but block RAM returns data a clock edge later, so the address has to be sent at the end of EX.
-  Fix the skipped instruction at address 0 here too, since fetch changes anyway: C startup code
-  begins there.
+- **Step 2a.** ✅ Done 2026-12-28: no latches, `===` or high-Z left.
+- **Step 2b.** ✅ Done 2026-12-29: both memories are block RAM, and the instruction at address 0
+  runs. CPI is unchanged, but the core went from 51 to 45 MHz. Giving `JAL`/`JALR` their own target
+  adder then raised it to 60 MHz (log entry). The slowest path now runs through the multiplier into
+  the EX/MEM buffer, so splitting the multiplier is the next fix if more speed is needed.
 - **Step 3.** Move both memories out of the core (`DRAM` is inside `Core.sv`, `Instr_Mem` inside
   `IF_Stage.sv`). Use a simple address decoder first, not AXI, so there is a working SoC before the
   bus gets harder. The ZedBoard's USB-UART is wired to the ARM side, so the FPGA logic needs a
