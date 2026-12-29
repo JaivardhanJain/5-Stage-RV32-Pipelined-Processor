@@ -38,6 +38,7 @@ module led (
         sw_sync <= sw_meta;
     end
 
+    // led or switch read
     always_ff @ (posedge clock) begin
         if (reset) begin
             rdata_op <= 32'b0;
