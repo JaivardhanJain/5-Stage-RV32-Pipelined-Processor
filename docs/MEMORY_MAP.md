@@ -32,14 +32,15 @@ Access: **R** = read only, **W** = write only, **R/W** = both, **W1C** = write 1
 
 ## UART — `0x1000_0000`
 
-115200 baud, 8 data bits, no parity, 1 stop bit. The baud rate is set by a hardware parameter
-(clock / 115200, which is 434 at 50 MHz), not by a register.
+After reset: 115200 baud, 8 data bits, no parity, 1 stop bit. Firmware can change the baud rate, parity
+and stop bits. The number of data bits is always 8. The other end must use the same settings.
 
 | Offset | Name | Access | Reset | Meaning |
 |---|---|---|---|---|
 | `0x00` | `DATA` | R/W | 0 | write: send a character. Read: take the next received one |
 | `0x04` | `STATUS` | R, W1C | `0x8` | see below |
 | `0x08` | `CTRL` | R/W | 0 | see below |
+| `0x0C` | `BAUD` | R/W | clock / 115200 | clock cycles per bit, bits `[15:0]`: 434 for 115200 baud at 50 MHz |
 
 **`DATA`**
 - Only bits `[7:0]` are used.
@@ -55,14 +56,23 @@ Access: **R** = read only, **W** = write only, **R/W** = both, **W1C** = write 1
 | 1 | `RX_VALID` | R | a received character is waiting |
 | 2 | `RX_OVERRUN` | W1C | a character arrived with no room and was lost. Stays 1 until cleared |
 | 3 | `TX_IDLE` | R | everything has been sent |
+| 4 | `PARITY_ERR` | W1C | a character arrived with the wrong parity. It can still be read from `DATA`. Stays 1 until cleared |
 
-If a character is lost in the same cycle that firmware clears `RX_OVERRUN`, the bit stays 1.
+If the error happens again in the same cycle that firmware clears `RX_OVERRUN` or `PARITY_ERR`, the bit
+stays 1.
 
 **`CTRL`**
 
 | Bit | Name | Access | Meaning |
 |---|---|---|---|
 | 0 | `RX_IRQ_EN` | R/W | interrupt while `RX_VALID` is 1 (used from step 5) |
+| 1 | `PARITY_EN` | R/W | send and check a parity bit after the data |
+| 2 | `PARITY_ODD` | R/W | 1 = odd parity, 0 = even. Ignored while `PARITY_EN` is 0 |
+| 3 | `TWO_STOP` | R/W | send two stop bits instead of one. The receiver only ever needs one |
+
+**Changing the settings** (`CTRL` bits 1 to 3, or `BAUD`): wait for `TX_IDLE` first. A character already
+being sent finishes with the old settings, but ones still waiting in a FIFO use the new ones. `BAUD` must
+be at least 16.
 
 The first version can hold one character each way, and add 16-entry FIFOs later. The registers mean the
 same thing in both, so firmware does not change.
@@ -118,11 +128,16 @@ debounced.
 #define UART_DATA       REG(0x10000000)
 #define UART_STATUS     REG(0x10000004)
 #define UART_CTRL       REG(0x10000008)
+#define UART_BAUD       REG(0x1000000C)
 #define UART_TX_FULL    (1u << 0)
 #define UART_RX_VALID   (1u << 1)
 #define UART_RX_OVERRUN (1u << 2)
 #define UART_TX_IDLE    (1u << 3)
+#define UART_PARITY_ERR (1u << 4)
 #define UART_RX_IRQ_EN  (1u << 0)
+#define UART_PARITY_EN  (1u << 1)
+#define UART_PARITY_ODD (1u << 2)
+#define UART_TWO_STOP   (1u << 3)
 
 #define MTIME_LO        REG(0x10001000)
 #define MTIME_HI        REG(0x10001004)
