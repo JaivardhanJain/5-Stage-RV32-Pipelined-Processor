@@ -25,7 +25,9 @@ module soc_tb;
 		.clock(clk),
 		.reset(reset),
 		.switches_ip(switches),
-		.leds_op(leds)
+		.leds_op(leds),
+		.uart_rx_ip(1'b1),                   // nothing is sent to it: the wire rests at 1
+		.uart_tx_op()
 	);
 
 	always #1 clk <= ~clk;

@@ -8,7 +8,11 @@ module soc_top (
 
     // ports to the board
     input logic [7:0] switches_ip,
-    output logic [7:0] leds_op
+    output logic [7:0] leds_op,
+
+    // serial wires. They rest at 1
+    input logic uart_rx_ip,             // from the computer
+    output logic uart_tx_op             // to the computer
 );
 
     localparam MEM_BYTES = 65536;       // 64 KB for each memory
@@ -27,9 +31,9 @@ module soc_top (
     logic ram_sel, uart_sel, timer_sel, led_sel;
 
     // Read data from each device. The decoder passes one of them on as dmem_rdata
-    logic [31:0] ram_rdata, timer_rdata, led_rdata;
+    logic [31:0] ram_rdata, uart_rdata, timer_rdata, led_rdata;
 
-    logic timer_irq;                    // unused until the core has interrupts (step 5)
+    logic uart_irq, timer_irq;          // unused until the core has interrupts (step 5)
 
     Core core_proc (
         .clock(clock),
@@ -76,7 +80,7 @@ module soc_top (
         .addr_ip(dmem_addr),
         .req_ip(dmem_req),
 
-        .uart_rdata_ip(32'b0),          // no UART yet, so its addresses read as 0
+        .uart_rdata_ip(uart_rdata),
         .timer_rdata_ip(timer_rdata),
         .ram_rdata_ip(ram_rdata),
         .led_rdata_ip(led_rdata),
@@ -87,6 +91,21 @@ module soc_top (
         .led_sel_op(led_sel),
 
         .rdata_op(dmem_rdata)
+    );
+
+    // RESET_BAUD stays at 434, which is 115200 baud with a 50 MHz clock
+    uart Uart (
+        .clock(clock),
+        .reset(reset),
+        .addr_ip(dmem_addr),
+        .wdata_ip(dmem_wdata),
+        .req_ip(dmem_req),
+        .operator_ip(dmem_operator),
+        .uart_sel_ip(uart_sel),
+        .rx_ip(uart_rx_ip),
+        .tx_op(uart_tx_op),
+        .uart_irq_op(uart_irq),
+        .rdata_op(uart_rdata)
     );
 
     timer Timer (

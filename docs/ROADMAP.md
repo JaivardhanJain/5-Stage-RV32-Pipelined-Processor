@@ -59,10 +59,12 @@ hardware or in a trap handler after step 5.
 
 ### Worth adding if there is time
 
-1. **Random instruction tests compared against Spike** (12–20 h). First choice, because it finds
-   real bugs.
-2. Custom-0 instructions to launch the array (8–12 h).
-3. An async FIFO with the array on its own clock, for a real clock-domain crossing (8–12 h).
+1. **Random instruction tests with the full trace compared against Spike** (12–20 h). First choice,
+   because it finds real bugs. Best done right after step 5. Details in the verification backlog.
+2. **SystemVerilog assertions and functional coverage** (6–10 h). A small set once the UART works,
+   then from the start in step 6, for the AXI handshake rules. Details in the verification backlog.
+3. Custom-0 instructions to launch the array (8–12 h).
+4. An async FIFO with the array on its own clock, for a real clock-domain crossing (8–12 h).
 
 ---
 
@@ -156,7 +158,29 @@ Independent of instruction work, and arguably higher-value than any single featu
       pass (`tests/riscv/run.py`).
 - [ ] Run **`riscv-arch-test`**, the actual compliance suite. It compares memory signatures
       against a reference model, so it needs a different harness.
-- [ ] Consider **differential testing** against a golden ISA simulator (Spike): run the same
-      program on both and compare architectural state instruction by instruction.
+- [ ] **Trace comparison against Spike.** Run the same random program on both, and compare every
+      register write and store, instruction by instruction, not just the final state.
+  - Today's tests only compare results: `riscv-tests` report pass or fail, and `core_tb` checks
+    registers at chosen points. A wrong value that is overwritten later goes unnoticed. A trace
+    catches it and names the instruction.
+  - The testbench prints one line per instruction leaving WB: PC, register and value. Bubbles and
+    flushed instructions must not be printed. Stores finish in MEM, so delay those by a cycle.
+  - Run the core alone, without the SoC: Spike does not have our devices or our timing.
+  - Spike has to be built on Linux, or in WSL on Windows. Comparing against a small Python model
+    first would prove the trace format without it.
+- [ ] **SystemVerilog assertions (SVA).** There are none today. First set, about 8 to 10 rules that
+      must hold in every cycle, such as:
+  - at most one address decoder select is 1
+  - `x0` is always 0
+  - the PC holds still during a stall, unless there is a flush
+  - `tx_op` stays 1 while the UART transmitter is idle
+  - later, for AXI: once `VALID` is 1, it stays 1 until `READY`
+- [ ] **Functional coverage.** There is none today. Fault injection has been doing a similar job:
+      showing that the tests would notice a bug. Coverage shows which cases were exercised:
+  - every forwarding source, for both operands
+  - a load-use stall followed by a branch flush
+  - UART: every mix of parity and stop bits, and an overrun
+  **Simulator for both:** Icarus 12 rejects `assert property` and `covergroup`, so they go in their
+  own files and run in Vivado's simulator. The Icarus suites stay as they are.
 - [ ] Add a proper **assembler step** — hand-encoding instruction bytes into `instr_RAM` is
       slow and error-prone. Even a small Python assembler would pay for itself.
