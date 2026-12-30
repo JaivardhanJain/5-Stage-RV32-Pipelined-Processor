@@ -29,10 +29,10 @@ TESTS = {
     "uart_rx": ("uart_rx_tb", None),            # the receiver alone, with a faulty sender
 }
 
-def assemble(program):
-    """Build a program and return the name of its hex file in BUILD."""
-    name = os.path.splitext(program)[0]
-    out = lambda ext: os.path.join(BUILD, name + ext)
+def assemble(program, build=BUILD):
+    """Build a program and return the name of its hex file in the build folder."""
+    name = os.path.splitext(os.path.basename(program))[0]
+    out = lambda ext: os.path.join(build, name + ext)
     rv.run([rv.tool(rv.PRE + "as"), "-march=rv32im", "-mabi=ilp32", os.path.join(HERE, program), "-o", out(".o")])
     rv.run([rv.tool(rv.PRE + "ld"), "-m", "elf32lriscv", "--no-relax",
             "-T", os.path.join(rv.HERE, "link.ld"), out(".o"), "-o", out(".elf")])

@@ -85,7 +85,8 @@ module soc_tb;
 		check("LEDs after ignored stores",   R[13], 32'hAA);
 		check("device load then store",      R[16], 32'hAA);
 		check("device load-use",             R[17], 32'h3D);
-		check("timer interrupt",             soc.timer_irq, 0);
+		check("timer store then load",       R[23], 32'hAA);
+		check("timer interrupt, too early",  soc.timer_irq, 0);
 
 		// Part 2: the LEDs follow the switches
 		check("LEDs copy the switches", leds, switches);
@@ -94,6 +95,9 @@ module soc_tb;
 			repeat (20) @(negedge clk);
 			check("LEDs copy the switches", leds, switches);
 		end
+
+		// By now the timer is far past 0x200
+		check("timer interrupt",             soc.timer_irq, 1);
 
 		$display("RESULT checks=%0d errors=%0d", checks, errors);
 		$finish;

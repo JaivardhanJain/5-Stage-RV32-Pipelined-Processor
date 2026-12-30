@@ -23,6 +23,11 @@ _start:
         lw   x8,  0(x21)
         sub  x9,  x8, x7        # 1
         lw   x14, 8(x21)        # MTIMECMP low resets to all 1s
+        sw   x2,  0(x21)        # a store wins over counting, so the time is now 0xAA
+        lw   x23, 0(x21)        # 0xAA
+        sw   x0,  12(x21)       # MTIMECMP = 0x200, a little in the future
+        li   x19, 0x200
+        sw   x19, 8(x21)
 
 # An empty address reads as 0 and ignores stores
         lw   x10, 0(x22)        # 0

@@ -61,8 +61,8 @@ hardware or in a trap handler after step 5.
 
 1. **Random instruction tests with the full trace compared against Spike** (12–20 h). First choice,
    because it finds real bugs. Best done right after step 5. Details in the verification backlog.
-2. **SystemVerilog assertions and functional coverage** (6–10 h). A small set once the UART works,
-   then from the start in step 6, for the AXI handshake rules. Details in the verification backlog.
+2. ~~**SystemVerilog assertions and functional coverage.**~~ ✅ First set done 2026-12-30. Write the
+   AXI handshake rules at the start of step 6. Details in the verification backlog.
 3. Custom-0 instructions to launch the array (8–12 h).
 4. An async FIFO with the array on its own clock, for a real clock-domain crossing (8–12 h).
 
@@ -168,19 +168,16 @@ Independent of instruction work, and arguably higher-value than any single featu
   - Run the core alone, without the SoC: Spike does not have our devices or our timing.
   - Spike has to be built on Linux, or in WSL on Windows. Comparing against a small Python model
     first would prove the trace format without it.
-- [ ] **SystemVerilog assertions (SVA).** There are none today. First set, about 8 to 10 rules that
-      must hold in every cycle, such as:
-  - at most one address decoder select is 1
-  - `x0` is always 0
-  - the PC holds still during a stall, unless there is a flush
-  - `tx_op` stays 1 while the UART transmitter is idle
-  - later, for AXI: once `VALID` is 1, it stays 1 until `READY`
-- [ ] **Functional coverage.** There is none today. Fault injection has been doing a similar job:
-      showing that the tests would notice a bug. Coverage shows which cases were exercised:
-  - every forwarding source, for both operands
-  - a load-use stall followed by a branch flush
-  - UART: every mix of parity and stop bits, and an overrun
-  **Simulator for both:** Icarus 12 rejects `assert property` and `covergroup`, so they go in their
-  own files and run in Vivado's simulator. The Icarus suites stay as they are.
+- [x] ~~**SystemVerilog assertions (SVA).**~~ Done 2026-12-30: 36 rules, in
+      `testbench/core_checks.sv` and `testbench/soc_checks.sv`, attached with `bind` so the design
+      files do not change. Run them with `python tests/checks/run.py`.
+  - Later, for AXI: once `VALID` is 1, it stays 1 until `READY`.
+- [x] ~~**Functional coverage.**~~ Done 2026-12-30: 96 of 96 bins, for forwarding sources, stalls,
+      branches and jumps, device accesses, and UART settings and events. It showed that no SoC test
+      ever stored to the timer, which `leds.s` now does. The bins are the cases we chose to list, so
+      100% does not mean that everything is tested.
+
+  Both run in Vivado's simulator, because Icarus 12 rejects `assert property` and `covergroup`.
+  Vivado 2020.2 ignores `cover property`, so use a covergroup instead.
 - [ ] Add a proper **assembler step** — hand-encoding instruction bytes into `instr_RAM` is
       slow and error-prone. Even a small Python assembler would pay for itself.
