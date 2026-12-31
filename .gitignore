@@ -24,3 +24,4 @@ Thumbs.db
 # ---- Official riscv-tests (downloaded) and their build output ----
 third_party/
 tests/riscv/build/
+firmware/build/

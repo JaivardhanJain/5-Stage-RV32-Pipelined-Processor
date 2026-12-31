@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Test the SoC and its UART.
+"""Test the SoC, its UART and the C firmware.
 
     python tests/soc/run.py              run every test
     python tests/soc/run.py hello        run only the tests named (see TESTS below)
@@ -16,6 +16,10 @@ spec = importlib.util.spec_from_file_location("rv", os.path.join(os.path.dirname
 rv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rv)
 
+spec = importlib.util.spec_from_file_location("fw", os.path.join(rv.ROOT, "firmware", "build.py"))
+fw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fw)
+
 BUILD   = os.path.join(rv.BUILD, "soc")
 DESIGN  = [s for s in rv.SOURCES if s != "tests/riscv/riscv_tb.sv"] + \
     ["SoC/%s.sv" % m for m in "decoder led timer uart_tx uart_rx uart soc_top".split()]
@@ -24,6 +28,7 @@ DESIGN  = [s for s in rv.SOURCES if s != "tests/riscv/riscv_tb.sv"] + \
 TESTS = {
     "leds":    ("soc_tb",     "leds.s"),        # every device, then the LEDs copy the switches
     "hello":   ("hello_tb",   "hello.s"),       # prints "hello", then echoes what it receives
+    "firmware": ("hello_tb",  "firmware"),      # the same, for the C program in firmware/
     "uart":    ("uart_tb",    None),            # the UART's registers, against a model
     "uart_tx": ("uart_tx_tb", None),            # the transmitter alone
     "uart_rx": ("uart_rx_tb", None),            # the receiver alone, with a faulty sender
@@ -45,19 +50,24 @@ def test(name, vcd):
     """Run one test. Returns (lines to print, passed)."""
     tb, program = TESTS[name]
     lines = []
-    args = ["+hex=" + assemble(program)] if program else []
-    log = rv.run(["iverilog", "-g2012", "-I", "include", "-s", tb, "-o", os.path.join(BUILD, tb + ".vvp")]
-                 + DESIGN + ["testbench/%s.sv" % tb], cwd=rv.ROOT)
+    out = os.path.join(BUILD, name)             # a folder each, because they run at the same time
+    os.makedirs(out, exist_ok=True)
+    args, options = [], []
+    if program == "firmware":
+        args, options = ["+hex=" + fw.build(out)], ["-P", tb + ".FIRMWARE=1"]
+    elif program: args = ["+hex=" + assemble(program, out)]
+    log = rv.run(["iverilog", "-g2012", "-I", "include", "-s", tb, "-o", os.path.join(out, tb + ".vvp")]
+                 + options + DESIGN + ["testbench/%s.sv" % tb], cwd=rv.ROOT)
     lines += [l for l in log.splitlines() if "sorry:" not in l]
-    log = rv.run(["vvp", tb + ".vvp"] + args + (["+vcd"] if vcd else []), cwd=BUILD)
+    log = rv.run(["vvp", tb + ".vvp"] + args + (["+vcd"] if vcd else []), cwd=out)
     fails = re.findall(r"^(?:FAIL|ERROR).*$", log, re.M)
     lines += ["  " + l for l in fails[:20]]
     m = re.search(r"^RESULT checks=(\d+) errors=(\d+)$", log, re.M)
     if not m:                                   # never count this as a pass
-        return lines + ["%-8s no result: %s" % (name, log.strip()[-200:])], False
-    if vcd: lines.append("  waveforms: " + os.path.join(BUILD, tb + ".vcd"))
+        return lines + ["%-9s no result: %s" % (name, log.strip()[-200:])], False
+    if vcd: lines.append("  waveforms: " + os.path.join(out, tb + ".vcd"))
     checks, errors = int(m.group(1)), int(m.group(2))
-    lines.append("%-8s %d passed, %d failed" % (name, checks - errors, errors))
+    lines.append("%-9s %d passed, %d failed" % (name, checks - errors, errors))
     return lines, checks > 0 and not errors and not fails
 
 def main():

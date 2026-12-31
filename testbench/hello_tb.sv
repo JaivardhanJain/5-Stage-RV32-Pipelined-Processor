@@ -1,16 +1,17 @@
 //***********************************************************
 //  Module:     hello_tb
 //  Functionality:
-//      Runs tests/soc/hello.s on the whole SoC. It must print "hello", then send back every
-//      byte it is given. Another uart_tx and uart_rx play the part of the computer.
-//      Build and run it with:  python tests/soc/run.py hello
+//      Runs tests/soc/hello.s, or the C firmware if FIRMWARE is 1, on the whole SoC. Either
+//      must print "hello", then send back every byte it is given. Another uart_tx and uart_rx
+//      play the part of the computer.
+//      Build and run it with:  python tests/soc/run.py hello firmware
 //***********************************************************
 `timescale 1ns / 1ns
 
-module hello_tb;
+module hello_tb #(parameter FIRMWARE = 0);
 	localparam IMAGE_BYTES = 4096;           // more than the program needs, a multiple of 4
 	localparam ECHOES      = 300;
-	localparam BAUD        = 16;             // hello.s sets the same
+	localparam BAUD        = 16;             // hello.s sets the same, see defparam for the firmware
 
 	logic clk = 1, reset = 1;
 	logic to_soc, from_soc;
@@ -24,6 +25,9 @@ module hello_tb;
 
 	soc_top soc (.clock(clk), .reset(reset), .switches_ip(8'h00), .leds_op(),
 		.uart_rx_ip(to_soc), .uart_tx_op(from_soc));
+
+	// The firmware keeps the baud rate from reset. 115200 would take too long to simulate
+	defparam soc.Uart.RESET_BAUD = FIRMWARE ? BAUD : 434;
 
 	uart_tx far_tx (.clock(clk), .reset(reset), .start_ip(send), .data_ip(send_byte),
 		.clks_per_bit_ip(16'(BAUD)), .parity_en_ip(1'b0), .parity_odd_ip(1'b0), .two_stop_ip(1'b0),
@@ -69,8 +73,12 @@ module hello_tb;
 
 		repeat (2500) @(negedge clk);          // 6 characters of 160 cycles, with room to spare
 		check("characters of hello not printed", expected.size(), 0);
-		check("BAUD after reset",   soc.core_proc.InstructionDecode_Module.register_file.RF[5].RF.data_op, 434);
-		check("STATUS after reset", soc.core_proc.InstructionDecode_Module.register_file.RF[6].RF.data_op, 8);
+		if (FIRMWARE) check("sp is in the top 4 KB of RAM",
+			(soc.core_proc.InstructionDecode_Module.register_file.RF[2].RF.data_op - 1) >> 12, 15);
+		else begin
+			check("BAUD after reset",   soc.core_proc.InstructionDecode_Module.register_file.RF[5].RF.data_op, 434);
+			check("STATUS after reset", soc.core_proc.InstructionDecode_Module.register_file.RF[6].RF.data_op, 8);
+		end
 
 		for (int i = 0; i < ECHOES; i++) begin
 			send_byte = $urandom;
